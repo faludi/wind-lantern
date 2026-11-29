@@ -140,7 +140,7 @@ class WifiPortalTests(unittest.TestCase):
 
 
 class ProvisioningFlowTests(unittest.TestCase):
-    def run_flow(self, requests, outcomes, save=None, max_attempts=2, lose_response=False, timeout=60):
+    def run_flow(self, requests, outcomes, save=None, max_attempts=2, lose_response=False, timeout=60, tick_deltas=None):
         events = []
 
         class FakeWlan:
@@ -189,8 +189,12 @@ class ProvisioningFlowTests(unittest.TestCase):
             socket=Mock(side_effect=[http, dns]), SOL_SOCKET=1, SO_REUSEADDR=2, AF_INET=3, SOCK_DGRAM=4
         )
         ticks = itertools.count(step=250)
+        def ticks_add(value, delta):
+            if tick_deltas is not None:
+                tick_deltas.append(delta)
+            return value + delta
         fake_time = types.SimpleNamespace(
-            ticks_ms=lambda: next(ticks), ticks_add=lambda value, delta: value + delta,
+            ticks_ms=lambda: next(ticks), ticks_add=ticks_add,
             ticks_diff=lambda end, start: end - start, sleep=lambda seconds: None, sleep_ms=lambda milliseconds: None
         )
         fake_network = types.SimpleNamespace(STA_IF=0, AP_IF=1, WLAN=lambda interface: station if interface == 0 else access_point)
@@ -223,9 +227,11 @@ class ProvisioningFlowTests(unittest.TestCase):
             ("GET", "/status", {}),
             ("POST", "/finish", {}),
         ]
-        result, connections, events, access_point = self.run_flow(requests, [True])
+        tick_deltas = []
+        result, connections, events, access_point = self.run_flow(requests, [True], tick_deltas=tick_deltas)
 
         self.assertEqual(result, ("Home", "password123"))
+        self.assertIn(20000, tick_deltas)
         self.assertIn(b"Connecting to the network", connections[0].response)
         self.assertLess(events.index("response:/save"), events.index("join"))
         self.assertLess(events.index("save"), events.index("success"))
