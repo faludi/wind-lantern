@@ -10,6 +10,7 @@ A Wi-Fi-connected lantern whose LED flicker responds to local wind conditions. T
 - `nature_api.py` provides Wi-Fi setup, location lookup, time synchronization, and weather requests. Wind speed and gust data come from Open-Meteo.
 - `weather_service.py` fetches current wind readings and normalizes timestamps and speed units for the firmware.
 - `clock_service.py` coordinates NTP synchronization and the cached lantern-local timezone offset used by night mode.
+- `night_mode.py` persists the last day/night mode across reboots.
 - `runtime_schedule.py` tracks settings, periodic-work, and time-sync deadlines using MicroPython tick semantics.
 - `wind_manager.py` contains the wind/gust simulation shared by firmware and the hardware simulator.
 - `lantern_hardware.py` owns the LED pin mapping, PWM setup, and Wi-Fi setup-button input.
@@ -31,6 +32,8 @@ The settings flow is:
 4. The resulting settings are saved to `config.json` when they change.
 
 If the server cannot be reached, the device continues using its local settings. The firmware also refreshes weather data periodically and uses the configured address to resolve its location and timezone.
+
+The last known day/night mode is saved on the device when it changes. After a reboot, the lantern uses that mode and its locally saved brightness until time synchronization succeeds; it then fades to the mode for the current schedule. On a first boot without saved mode, it starts in day mode. Wi-Fi setup status colors remain visible regardless of the saved mode.
 
 ## Device Setup
 

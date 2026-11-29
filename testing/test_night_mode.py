@@ -1,0 +1,267 @@
+import ast
+import asyncio
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from lantern_config import DEFAULT_SETTINGS
+from night_mode import load_night_mode, save_night_mode
+from settings_state import LanternSettings
+
+
+class NightModeStoreTests(unittest.TestCase):
+    def test_missing_and_invalid_state_default_to_day(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "night_mode.json")
+            self.assertFalse(load_night_mode(path))
+            with open(path, "w") as state_file:
+                state_file.write('{"night": 1}')
+            self.assertFalse(load_night_mode(path))
+            with open(path, "w") as state_file:
+                state_file.write("{")
+            self.assertFalse(load_night_mode(path))
+
+    def test_state_survives_reboot_and_day_transition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "night_mode.json")
+            self.assertTrue(save_night_mode(True, path))
+            self.assertTrue(load_night_mode(path))
+            self.assertTrue(save_night_mode(False, path))
+            self.assertFalse(load_night_mode(path))
+
+    def test_failed_replace_preserves_previous_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "night_mode.json")
+            self.assertTrue(save_night_mode(True, path))
+            with patch("night_mode.os.rename", side_effect=OSError("disk error")):
+                self.assertFalse(save_night_mode(False, path))
+            self.assertTrue(load_night_mode(path))
+
+
+class FakeTicks:
+    now = 0
+
+    def ticks_ms(self):
+        return self.now
+
+    def ticks_diff(self, first, second):
+        return first - second
+
+    def ticks_add(self, first, second):
+        return first + second
+
+    def gmtime(self):
+        return (2026, 1, 1, self.hour)
+
+
+class NightModeRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        main_path = Path(__file__).resolve().parents[1] / "main.py"
+        module = ast.parse(main_path.read_text())
+        functions = [
+            node for node in module.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name in ("is_night_window", "update_night_mode_state")
+        ]
+        self.ticks = FakeTicks()
+        self.ticks.hour = 23
+        self.saved = []
+        self.namespace = {
+            "time": self.ticks,
+            "runtime_settings": {
+                "lantern_brightness": 100, "night_brightness": 10,
+                "night_start": 22, "night_end": 8,
+            },
+            "lantern_clock": self,
+            "initial_time_sync_complete": False,
+            "night_mode_current": 10,
+            "night_mode_target": 10,
+            "night_mode_fade_from": 10,
+            "night_mode_fade_to": 10,
+            "night_mode_fade_start": None,
+            "night_mode_next_update": 0,
+            "night_mode_next_save": None,
+            "NIGHT_MODE_UPDATE_INTERVAL_MS": 1000,
+            "night_mode_persisted": True,
+            "save_night_mode": self.save,
+        }
+        exec(compile(ast.Module(body=functions, type_ignores=[]), str(main_path), "exec"), self.namespace)
+
+    def local_hour(self, utc_hour):
+        return utc_hour
+
+    def save(self, value):
+        self.saved.append(value)
+        return True
+
+    def test_restored_night_brightness_before_sync_and_until_day_fade(self):
+        update = self.namespace["update_night_mode_state"]
+        self.assertEqual(update(), 10)
+        self.assertEqual(self.saved, [])
+        self.namespace["initial_time_sync_complete"] = True
+        self.assertEqual(update(), 10)
+        self.ticks.hour = 8
+        self.ticks.now = 1000
+        self.assertEqual(update(), 10)
+        self.assertEqual(self.saved, [False])
+        self.ticks.now = 16000
+        self.assertEqual(update(), 100)
+
+    def test_night_transition_is_saved_even_when_brightness_values_match(self):
+        self.namespace.update({
+            "initial_time_sync_complete": True,
+            "night_mode_persisted": False,
+            "night_mode_current": 10,
+            "night_mode_target": 10,
+        })
+        self.namespace["update_night_mode_state"]()
+        self.assertEqual(self.saved, [True])
+        self.ticks.now = 1000
+        self.namespace["update_night_mode_state"]()
+        self.assertEqual(self.saved, [True])
+
+    def test_failed_save_is_retried_without_writing_every_flicker_frame(self):
+        attempts = []
+        self.namespace.update({
+            "initial_time_sync_complete": True,
+            "night_mode_persisted": False,
+            "night_mode_current": 100,
+            "night_mode_target": 100,
+            "save_night_mode": lambda night: attempts.append(night) or len(attempts) > 1,
+        })
+        update = self.namespace["update_night_mode_state"]
+        update()
+        self.ticks.now = 100
+        update()
+        self.assertEqual(attempts, [True])
+        self.ticks.now = 1000
+        update()
+        self.assertEqual(attempts, [True, True])
+        self.assertTrue(self.namespace["night_mode_persisted"])
+
+    def test_pre_sync_brightness_change_is_the_start_of_the_next_fade(self):
+        self.namespace["runtime_settings"]["night_brightness"] = 20
+        update = self.namespace["update_night_mode_state"]
+        self.assertEqual(update(), 20)
+        self.namespace["initial_time_sync_complete"] = True
+        self.ticks.hour = 8
+        self.assertEqual(update(), 20)
+
+
+class NightModeStartupTests(unittest.TestCase):
+    def test_startup_duties_use_saved_night_brightness_before_backoff(self):
+        main_path = Path(__file__).resolve().parents[1] / "main.py"
+        module = ast.parse(main_path.read_text())
+        startup_nodes = []
+        for node in module.body:
+            if isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id in (
+                    "runtime_settings", "loaded_settings", "night_mode_persisted",
+                    "initial_brightness", "night_mode_current", "night_mode_target",
+                    "night_mode_fade_from", "night_mode_fade_to",
+                ) for target in node.targets
+            ):
+                startup_nodes.append(node)
+            elif isinstance(node, ast.If) and isinstance(node.test, ast.Compare) and (
+                isinstance(node.test.left, ast.Name) and node.test.left.id == "loaded_settings"
+            ):
+                startup_nodes.append(node)
+            elif isinstance(node, ast.If) and isinstance(node.test, ast.UnaryOp) and (
+                isinstance(node.test.operand, ast.Name) and node.test.operand.id == "setup_requested"
+            ):
+                startup_nodes.append(node)
+
+        class Hardware:
+            duties = None
+
+            def set_candle_duties(self, *duties):
+                self.duties = duties
+
+        for night, expected in ((True, (90.3, 97, 90.3, 97)), (False, (3, 70, 3, 70))):
+            hardware = Hardware()
+            observed = []
+            namespace = {
+                "LanternSettings": LanternSettings, "DEFAULT_SETTINGS": DEFAULT_SETTINGS,
+                "load_settings": lambda: dict(DEFAULT_SETTINGS, night_brightness=10),
+                "load_night_mode": lambda: night, "hardware": hardware,
+                "setup_requested": False,
+                "apply_reboot_backoff": lambda: observed.append(hardware.duties),
+            }
+            exec(compile(ast.Module(body=startup_nodes, type_ignores=[]), str(main_path), "exec"), namespace)
+            self.assertEqual(observed, [expected])
+            self.assertEqual(namespace["night_mode_current"], 10 if night else 100)
+
+    def test_failed_initial_sync_keeps_saved_mode_until_retry_succeeds(self):
+        main_path = Path(__file__).resolve().parents[1] / "main.py"
+        module = ast.parse(main_path.read_text())
+        main_node = next(node for node in module.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "main")
+        observed = []
+
+        class Clock:
+            results = iter((False, True))
+
+            def sync_time(self):
+                observed.append(namespace["initial_time_sync_complete"])
+                return next(self.results)
+
+            def refresh_local_offset(self):
+                pass
+
+        class Schedule:
+            def __init__(self, ticks, periodic, sync, succeeded):
+                observed.append(succeeded)
+
+            def settings_due(self, now):
+                return False
+
+            def periodic_due(self, now):
+                return True
+
+            def time_sync_due(self, now):
+                return True
+
+            def schedule_time_sync(self, now):
+                pass
+
+            def schedule_periodic_update(self, now):
+                pass
+
+            def wait_ms(self, now):
+                return 0
+
+        class EndTest(Exception):
+            pass
+
+        async def stop(_):
+            raise EndTest()
+
+        class Watchdog:
+            def feed(self):
+                pass
+
+        class Client:
+            wifi_connected = True
+
+        class Ticks(FakeTicks):
+            def gmtime(self):
+                return (2026, 1, 1, 8, 0, 0)
+
+        namespace = {
+            "wdt": Watchdog(), "lantern_clock": Clock(), "runtime_settings": {"address": ""},
+            "connect_to_wifi": lambda: True, "get_lantern_mac": lambda: "123",
+            "nature_client": Client(), "time": Ticks(), "RuntimeSchedule": Schedule,
+            "PERIODIC_UPDATE_INTERVAL_MS": 900000, "TIME_SYNC_INTERVAL_MS": 43200000,
+            "initial_time_sync_complete": False, "fetch_and_display_weather_data": lambda: None,
+            "clear_reboot_backoff": lambda: None, "wait_with_watchdog": stop,
+        }
+        exec(compile(ast.Module(body=[main_node], type_ignores=[]), str(main_path), "exec"), namespace)
+        with self.assertRaises(EndTest):
+            asyncio.run(namespace["main"]())
+        self.assertEqual(observed, [False, False, False])
+        self.assertTrue(namespace["initial_time_sync_complete"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -3,6 +3,8 @@
 .micropico
 *.code-workspace
 secrets.py
+night_mode.json
+night_mode.json.tmp
 __pycache__/
 *.pyc
 wind_lantern_db_config.php
