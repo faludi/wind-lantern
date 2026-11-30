@@ -3,6 +3,16 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/db.php';
 
+function validate_admin_email(string $value, array &$errors): ?string {
+    $email = trim($value);
+    if ($email === '') return null;
+    if (strlen($email) > 254 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+        $errors[] = 'Enter a valid email address up to 254 characters.';
+        return null;
+    }
+    return $email;
+}
+
 function handle_admin_post(PDO $pdo, bool $hasUsers, array $post): array {
     $result = [
         'errors' => [],
@@ -14,12 +24,15 @@ function handle_admin_post(PDO $pdo, bool $hasUsers, array $post): array {
     if (!$hasUsers) {
         $adminUsername = trim((string)($post['admin_username'] ?? ''));
         $adminPassword = (string)($post['admin_password'] ?? '');
+        $email = validate_admin_email((string)($post['admin_email'] ?? ''), $result['errors']);
         if ($adminUsername === '' || strlen($adminPassword) < 12) {
             $result['errors'][] = 'The administrator username is required and the password must be at least 12 characters.';
-        } else {
-            $statement = $pdo->prepare('INSERT INTO users (username, password_hash, is_admin) VALUES (:username, :password_hash, 1)');
+        }
+        if (!$result['errors']) {
+            $statement = $pdo->prepare('INSERT INTO users (username, email, password_hash, is_admin) VALUES (:username, :email, :password_hash, 1)');
             $statement->execute([
                 'username' => $adminUsername,
+                'email' => $email,
                 'password_hash' => password_hash($adminPassword, PASSWORD_DEFAULT),
             ]);
             $result['created_admin'] = [
@@ -36,6 +49,7 @@ function handle_admin_post(PDO $pdo, bool $hasUsers, array $post): array {
         $address = trim((string)($post['address'] ?? ''));
         $username = trim((string)($post['username'] ?? ''));
         $password = (string)($post['password'] ?? '');
+        $email = validate_admin_email((string)($post['email'] ?? ''), $result['errors']);
         if ($mac === null) $result['errors'][] = 'Enter a valid 12-digit lantern MAC address.';
         if ($address === '' || strlen($address) > 1024) $result['errors'][] = 'Enter an address up to 1024 characters.';
         if ($username === '' || strlen($username) > 100) $result['errors'][] = 'Enter an owner username up to 100 characters.';
@@ -43,9 +57,10 @@ function handle_admin_post(PDO $pdo, bool $hasUsers, array $post): array {
 
         if (!$result['errors']) {
             $pdo->beginTransaction();
-            $statement = $pdo->prepare('INSERT INTO users (username, password_hash, is_admin) VALUES (:username, :password_hash, 0)');
+            $statement = $pdo->prepare('INSERT INTO users (username, email, password_hash, is_admin) VALUES (:username, :email, :password_hash, 0)');
             $statement->execute([
                 'username' => $username,
+                'email' => $email,
                 'password_hash' => password_hash($password, PASSWORD_DEFAULT),
             ]);
             $ownerId = (int)$pdo->lastInsertId();
@@ -58,15 +73,16 @@ function handle_admin_post(PDO $pdo, bool $hasUsers, array $post): array {
         $userId = filter_var($post['user_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $username = trim((string)($post['username'] ?? ''));
         $password = (string)($post['password'] ?? '');
+        $email = validate_admin_email((string)($post['email'] ?? ''), $result['errors']);
         if ($userId === false) $result['errors'][] = 'User not found.';
         if ($username === '' || strlen($username) > 100) $result['errors'][] = 'Enter a username up to 100 characters.';
         if ($password !== '' && strlen($password) < 12) $result['errors'][] = 'A replacement password must be at least 12 characters.';
         if (!$result['errors']) {
             $sql = $password === ''
-                ? 'UPDATE users SET username = :username WHERE id = :id'
-                : 'UPDATE users SET username = :username, password_hash = :password_hash WHERE id = :id';
+                ? 'UPDATE users SET username = :username, email = :email WHERE id = :id'
+                : 'UPDATE users SET username = :username, email = :email, password_hash = :password_hash WHERE id = :id';
             $statement = $pdo->prepare($sql);
-            $params = ['username' => $username, 'id' => $userId];
+            $params = ['username' => $username, 'email' => $email, 'id' => $userId];
             if ($password !== '') $params['password_hash'] = password_hash($password, PASSWORD_DEFAULT);
             $statement->execute($params);
             $result['updated_user'] = ['id' => (int)$userId, 'username' => $username];

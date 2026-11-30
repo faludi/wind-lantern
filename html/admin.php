@@ -51,7 +51,7 @@ try {
     }
 
     if ($hasUsers) {
-        $users = $pdo->query('SELECT id, username, is_admin, created_at FROM users ORDER BY is_admin DESC, id')->fetchAll();
+        $users = $pdo->query('SELECT id, username, email, is_admin, created_at FROM users ORDER BY is_admin DESC, id')->fetchAll();
         $lanterns = $pdo->query(
             'SELECT lanterns.id, lanterns.mac_address, lanterns.user_id, lanterns.address, lanterns.created_at, lanterns.update_firmware, lanterns.firmware_version, lanterns.last_checkin, lanterns.settings_update_interval, users.username AS owner_username
              FROM lanterns JOIN users ON users.id = lanterns.user_id ORDER BY lanterns.id'
@@ -111,6 +111,8 @@ small { color: #645a50; }
 <form method="post">
 <label for="admin_username">Administrator username</label>
 <input id="admin_username" name="admin_username" required autocomplete="username">
+<label for="admin_email">Administrator email <small>(optional)</small></label>
+<input id="admin_email" name="admin_email" type="email" maxlength="254" autocomplete="email">
 <label for="admin_password">Administrator password</label>
 <input id="admin_password" name="admin_password" type="password" required minlength="12" autocomplete="new-password">
 <button type="submit">Create administrator</button>
@@ -129,6 +131,8 @@ small { color: #645a50; }
 <input type="hidden" name="user_id" value="<?= (int)$selectedUser['id'] ?>">
 <label for="username">Username</label>
 <input id="username" name="username" value="<?= htmlspecialchars($selectedUser['username']) ?>" maxlength="100" required autocomplete="username">
+<label for="email">Email <small>(optional)</small></label>
+<input id="email" name="email" type="email" value="<?= htmlspecialchars((string)($selectedUser['email'] ?? '')) ?>" maxlength="254" autocomplete="email">
 <label for="password">Replacement password <small>(leave blank to keep current password)</small></label>
 <input id="password" name="password" type="password" minlength="12" autocomplete="new-password">
 <button type="submit">Update user</button>
@@ -145,6 +149,8 @@ small { color: #645a50; }
 <input id="address" name="address" maxlength="1024" required>
 <label for="username">Owner username</label>
 <input id="username" name="username" required autocomplete="username">
+<label for="email">Owner email <small>(optional)</small></label>
+<input id="email" name="email" type="email" maxlength="254" autocomplete="email">
 <label for="password">Owner password</label>
 <input id="password" name="password" type="password" minlength="12" required autocomplete="new-password">
 <button type="submit">Create lantern account</button>
@@ -156,11 +162,12 @@ small { color: #645a50; }
 <p>No users found.</p>
 <?php else: ?>
 <table>
-<thead><tr><th>User</th><th>Role</th><th>Created</th></tr></thead>
+<thead><tr><th>User</th><th>Email</th><th>Role</th><th>Created</th></tr></thead>
 <tbody>
 <?php foreach ($users as $user): ?>
 <tr>
 <td><a href="admin.php?user=<?= (int)$user['id'] ?>"><?= htmlspecialchars($user['username']) ?></a></td>
+<td><?= htmlspecialchars((string)($user['email'] ?? '')) ?></td>
 <td><?= $user['is_admin'] ? 'Superuser' : 'Lantern owner' ?></td>
 <td><?= htmlspecialchars($user['created_at']) ?></td>
 </tr>

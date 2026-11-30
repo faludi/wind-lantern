@@ -9,7 +9,7 @@ The PHP application in `html/` stores users, lanterns, and their settings in MyS
 3. Import `html/schema.sql` into the new database using the provider's database tools or a MySQL client.
    For an existing installation, apply unapplied SQL migration files in `html/migrations/` in filename order. The constraint-reconciliation migration removes the stale `lanterns_chk_5` temperature check and restores the flicker-intensity check; confirm generated constraint names with `SHOW CREATE TABLE lanterns` if the schema was customized.
 4. Visit `/windlantern/admin.php` and create the first administrator account while the `users` table is empty. After setup, the page requires an administrator login.
-5. In the administration page, register each lantern's MAC address, initial address, owner username, and owner password. Use the device's station/Wi-Fi MAC address.
+5. In the administration page, register each lantern's MAC address, initial address, owner username, and owner password. Use the device's station/Wi-Fi MAC address. Email addresses are optional and can be added or edited for any user in the administration page.
 6. Sign in to `/windlantern/index.php` to edit the lantern settings. The dashboard settings endpoint should be `https://shinyshape.com/windlantern/lantern_checkin.php` unless your deployment uses a different host.
 
 ### Device setup
