@@ -1,6 +1,7 @@
 import json
 import re
 import shutil
+import sqlite3
 import subprocess
 import unittest
 from pathlib import Path
@@ -84,6 +85,31 @@ class SettingsContractTests(unittest.TestCase):
             (self.schema["color_temperature"]["min"], self.schema["color_temperature"]["max"]),
             (-20, 20),
         )
+
+    def test_settings_endpoint_defaults_and_migration(self):
+        endpoint = "https://windlantern.wabitronics.com/lantern_checkin.php"
+        previous_endpoint = "https://shinyshape.com/windlantern/lantern_checkin.php"
+        custom_endpoint = "https://example.test/lantern_checkin.php"
+        schema_sql = (PROJECT_ROOT / "html" / "schema.sql").read_text()
+        migration = (PROJECT_ROOT / "html" / "migrations" / "20261202_change_settings_endpoint.sql").read_text()
+        config = json.loads((PROJECT_ROOT / "config.json").read_text())
+
+        self.assertEqual(DEFAULT_SETTINGS["settings_endpoint"], endpoint)
+        self.assertEqual(self.schema["settings_endpoint"]["default"], endpoint)
+        self.assertEqual(config["settings_endpoint"], endpoint)
+        self.assertRegex(schema_sql, rf"settings_endpoint\s+VARCHAR\(1024\)\s+NOT NULL\s+DEFAULT\s+'{re.escape(endpoint)}'")
+        self.assertRegex(migration, rf"ALTER COLUMN settings_endpoint SET DEFAULT\s+'{re.escape(endpoint)}'")
+
+        update = re.search(r"UPDATE lanterns\s+SET\s+settings_endpoint\s*=.*?;", migration, re.DOTALL)
+        self.assertIsNotNone(update)
+        with sqlite3.connect(":memory:") as db:
+            db.execute("CREATE TABLE lanterns (settings_endpoint TEXT NOT NULL)")
+            db.executemany("INSERT INTO lanterns VALUES (?)", [(previous_endpoint,), (custom_endpoint,), (endpoint,)])
+            db.execute(update.group())
+            self.assertEqual(
+                db.execute("SELECT settings_endpoint FROM lanterns ORDER BY rowid").fetchall(),
+                [(endpoint,), (custom_endpoint,), (endpoint,)],
+            )
 
     def test_interval_ui_bounds_remain_narrower_than_server_bounds(self):
         interval = self.schema["settings_update_interval"]

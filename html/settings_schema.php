@@ -72,7 +72,7 @@ function lantern_settings_schema(): array {
             'label' => 'Settings Endpoint',
             'hint' => 'HTTP or HTTPS URL used to retrieve online settings.',
             'type' => 'url',
-            'default' => 'https://shinyshape.com/windlantern/lantern_checkin.php',
+            'default' => 'https://windlantern.wabitronics.com/lantern_checkin.php',
         ],
     ];
 }

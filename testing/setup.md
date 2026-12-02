@@ -10,7 +10,7 @@ The PHP application in `html/` stores users, lanterns, and their settings in MyS
    For an existing installation, apply unapplied SQL migration files in `html/migrations/` in filename order. The constraint-reconciliation migration removes the stale `lanterns_chk_5` temperature check and restores the flicker-intensity check; confirm generated constraint names with `SHOW CREATE TABLE lanterns` if the schema was customized.
 4. Visit `/windlantern/admin.php` and create the first administrator account while the `users` table is empty. After setup, the page requires an administrator login.
 5. In the administration page, register each lantern's MAC address, initial address, owner username, and owner password. Use the device's station/Wi-Fi MAC address. Email addresses are optional and can be added or edited for any user in the administration page.
-6. Sign in to `/windlantern/index.php` to edit the lantern settings. The dashboard settings endpoint should be `https://shinyshape.com/windlantern/lantern_checkin.php` unless your deployment uses a different host.
+6. Sign in to `/windlantern/index.php` to edit the lantern settings. The dashboard settings endpoint should be `https://windlantern.wabitronics.com/lantern_checkin.php` unless your deployment uses a different host.
 
 ### Device setup
 
@@ -21,5 +21,7 @@ The PHP application in `html/` stores users, lanterns, and their settings in MyS
 	After selecting Connect, the page shows connection progress. Once the network settings are saved, the lantern lights turn green and the page offers Done; the lantern restarts after Done or after 20 seconds. If the phone loses the setup connection, the green lights indicate success.
 4. Register the device's MAC address in the admin page. The first successful check-in receives its address and settings; the firmware periodically checks again based on `settings_update_interval`.
 5. To request a firmware update, queue it for the lantern in the admin page. The next check-in claims the one-time request, and the device pulls the firmware repository and restarts.
+
+Existing devices keep the endpoint in their own `config.json`; updating the database or firmware default does not change it. Update that file on devices still using the old endpoint if they cannot reach it to receive the new setting.
 
 The check-in endpoint is public to the device and does not require a dashboard login; it only returns settings for a matching active MAC address. The older `wind_lantern_settings.json` settings path is not used by the current firmware.
