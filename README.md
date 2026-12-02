@@ -34,6 +34,7 @@ The settings flow is:
 If the server cannot be reached, the device continues using its local settings. The firmware also refreshes weather data periodically and uses the configured address to resolve its location and timezone.
 
 The last known day/night mode is saved on the device when it changes. After a reboot, the lantern uses that mode and its locally saved brightness until time synchronization succeeds; it then fades to the mode for the current schedule. On a first boot without saved mode, it starts in day mode. Wi-Fi setup status colors remain visible regardless of the saved mode.
+The local timezone offset used for night mode is refreshed at startup and after each successful periodic NTP sync, normally every 12 hours. Failed NTP syncs are retried after 15 minutes.
 
 ## Device Setup
 

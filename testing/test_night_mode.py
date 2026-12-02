@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from lantern_config import DEFAULT_SETTINGS
 from night_mode import load_night_mode, save_night_mode
+from runtime_schedule import RuntimeSchedule
 from settings_state import LanternSettings
 
 
@@ -151,6 +152,68 @@ class NightModeRuntimeTests(unittest.TestCase):
 
 
 class NightModeStartupTests(unittest.TestCase):
+    def test_timezone_refresh_follows_startup_and_successful_ntp_syncs(self):
+        main_path = Path(__file__).resolve().parents[1] / "main.py"
+        module = ast.parse(main_path.read_text())
+        functions = [
+            node for node in module.body
+            if isinstance(node, ast.AsyncFunctionDef) and node.name in ("main", "update_settings")
+        ]
+
+        class Ticks(FakeTicks):
+            def gmtime(self):
+                return (2026, 1, 1, 8, 0, 0)
+
+        class EndTest(Exception):
+            pass
+
+        class Watchdog:
+            def feed(self):
+                pass
+
+        class Client:
+            wifi_connected = True
+
+        for sync_results, expected in (
+            ((True, True), [0, 43200000]),
+            ((True, False, True), [0, 44100000]),
+            ((False, True), [0, 900000]),
+        ):
+            with self.subTest(sync_results=sync_results):
+                ticks = Ticks()
+                refreshes = []
+                settings_updates = []
+                results = iter(sync_results)
+
+                class Clock:
+                    def sync_time(self):
+                        return next(results)
+
+                    def refresh_local_offset(self):
+                        refreshes.append(ticks.now)
+
+                async def wait(milliseconds):
+                    if ticks.now >= expected[-1]:
+                        raise EndTest()
+                    ticks.now += milliseconds
+
+                namespace = {
+                    "wdt": Watchdog(), "lantern_clock": Clock(),
+                    "runtime_settings": {"address": "", "settings_update_interval": 15},
+                    "connect_to_wifi": lambda: True, "get_lantern_mac": lambda: "123",
+                    "nature_client": Client(), "time": ticks, "RuntimeSchedule": RuntimeSchedule,
+                    "PERIODIC_UPDATE_INTERVAL_MS": 900000, "TIME_SYNC_INTERVAL_MS": 43200000,
+                    "initial_time_sync_complete": False, "fetch_and_display_weather_data": lambda: None,
+                    "clear_reboot_backoff": lambda: None, "wait_with_watchdog": wait,
+                    "fetch_address": lambda url: settings_updates.append(ticks.now),
+                    "get_settings_url": lambda: "settings", "print": lambda *args: None,
+                }
+                exec(compile(ast.Module(body=functions, type_ignores=[]), str(main_path), "exec"), namespace)
+                with self.assertRaises(EndTest):
+                    asyncio.run(namespace["main"]())
+                self.assertGreaterEqual(len(settings_updates), 2)
+                self.assertEqual(refreshes, expected)
+
     def test_startup_duties_use_saved_night_brightness_before_backoff(self):
         main_path = Path(__file__).resolve().parents[1] / "main.py"
         module = ast.parse(main_path.read_text())
@@ -179,7 +242,7 @@ class NightModeStartupTests(unittest.TestCase):
             def set_candle_duties(self, *duties):
                 self.duties = duties
 
-        for night, expected in ((True, (90.3, 97, 90.3, 97)), (False, (3, 70, 3, 70))):
+        for night, expected in ((True, (90.3, 93, 90.3, 93)), (False, (3, 30, 3, 30))):
             hardware = Hardware()
             observed = []
             namespace = {

@@ -909,6 +909,8 @@ body {
                     </div>
                 </form>
             </details>
+            <span aria-hidden="true">|</span>
+            <a href="../docs/Wind%20Lantern%20User%20Guide.pdf">User Guide</a>
         </div>
 
         <?php if (count($lanterns) > 1): ?>
