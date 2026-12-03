@@ -205,7 +205,7 @@ class NightModeStartupTests(unittest.TestCase):
                     "PERIODIC_UPDATE_INTERVAL_MS": 900000, "TIME_SYNC_INTERVAL_MS": 43200000,
                     "initial_time_sync_complete": False, "fetch_and_display_weather_data": lambda: None,
                     "clear_reboot_backoff": lambda: None, "wait_with_watchdog": wait,
-                    "fetch_address": lambda url: settings_updates.append(ticks.now),
+                    "fetch_settings": lambda url: settings_updates.append(ticks.now),
                     "get_settings_url": lambda: "settings", "print": lambda *args: None,
                 }
                 exec(compile(ast.Module(body=functions, type_ignores=[]), str(main_path), "exec"), namespace)
@@ -324,6 +324,68 @@ class NightModeStartupTests(unittest.TestCase):
             asyncio.run(namespace["main"]())
         self.assertEqual(observed, [False, False, False])
         self.assertTrue(namespace["initial_time_sync_complete"])
+
+
+class UpdateSettingsLocationTests(unittest.TestCase):
+    def run_update_settings(self, initial_address, remote_address, location):
+        main_path = Path(__file__).resolve().parents[1] / "main.py"
+        module = ast.parse(main_path.read_text())
+        function = next(
+            node for node in module.body
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "update_settings"
+        )
+
+        class Client:
+            def __init__(self, initial_location):
+                self.location = initial_location
+                self.location_requests = []
+
+            def get_location(self):
+                return self.location
+
+            def set_location(self, address):
+                self.location_requests.append(address)
+                self.location = {"latitude": 12.5, "longitude": -45.5}
+
+        client = Client(location)
+        runtime_settings = LanternSettings(dict(DEFAULT_SETTINGS, address=initial_address))
+        namespace = {
+            "fetch_settings": lambda url: {"address": remote_address},
+            "get_settings_url": lambda: "settings",
+            "runtime_settings": runtime_settings,
+            "apply_settings": lambda values: runtime_settings.apply(values),
+            "nature_client": client,
+            "fetch_and_display_weather_data": lambda: None,
+            "save_settings": lambda settings: None,
+            "get_current_settings": runtime_settings.snapshot,
+            "update_firmware": lambda: None,
+            "print": lambda *args: None,
+        }
+        exec(compile(ast.Module(body=[function], type_ignores=[]), str(main_path), "exec"), namespace)
+        asyncio.run(namespace["update_settings"]())
+        return runtime_settings, client
+
+    def test_unchanged_address_reuses_initialized_location(self):
+        location = {"latitude": 1.5, "longitude": 2.5}
+        runtime_settings, client = self.run_update_settings("Same address", "Same address", location)
+
+        self.assertEqual(client.location_requests, [])
+        self.assertEqual(runtime_settings["latitude"], DEFAULT_SETTINGS["latitude"])
+        self.assertEqual(runtime_settings["longitude"], DEFAULT_SETTINGS["longitude"])
+
+    def test_changed_address_or_missing_location_triggers_resolution(self):
+        for initial_address, remote_address, location in (
+            ("Old address", "New address", {"latitude": 1.5, "longitude": 2.5}),
+            ("Same address", "Same address", None),
+        ):
+            with self.subTest(initial_address=initial_address, location=location):
+                runtime_settings, client = self.run_update_settings(
+                    initial_address, remote_address, location
+                )
+
+                self.assertEqual(client.location_requests, [remote_address])
+                self.assertEqual(runtime_settings["latitude"], 12.5)
+                self.assertEqual(runtime_settings["longitude"], -45.5)
 
 
 if __name__ == "__main__":
