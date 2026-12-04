@@ -86,6 +86,7 @@ class NightModeRuntimeTests(unittest.TestCase):
             "night_mode_next_save": None,
             "NIGHT_MODE_UPDATE_INTERVAL_MS": 1000,
             "night_mode_persisted": True,
+            "night_mode_active": True,
             "save_night_mode": self.save,
         }
         exec(compile(ast.Module(body=functions, type_ignores=[]), str(main_path), "exec"), self.namespace)
@@ -100,6 +101,7 @@ class NightModeRuntimeTests(unittest.TestCase):
     def test_restored_night_brightness_before_sync_and_until_day_fade(self):
         update = self.namespace["update_night_mode_state"]
         self.assertEqual(update(), 10)
+        self.assertTrue(self.namespace["night_mode_active"])
         self.assertEqual(self.saved, [])
         self.namespace["initial_time_sync_complete"] = True
         self.assertEqual(update(), 10)
@@ -107,6 +109,7 @@ class NightModeRuntimeTests(unittest.TestCase):
         self.ticks.now = 1000
         self.assertEqual(update(), 10)
         self.assertEqual(self.saved, [False])
+        self.assertFalse(self.namespace["night_mode_active"])
         self.ticks.now = 16000
         self.assertEqual(update(), 100)
 
@@ -128,12 +131,15 @@ class NightModeRuntimeTests(unittest.TestCase):
         self.namespace.update({
             "initial_time_sync_complete": True,
             "night_mode_persisted": False,
+            "night_mode_active": False,
             "night_mode_current": 100,
             "night_mode_target": 100,
             "save_night_mode": lambda night: attempts.append(night) or len(attempts) > 1,
         })
         update = self.namespace["update_night_mode_state"]
         update()
+        self.assertTrue(self.namespace["night_mode_active"])
+        self.assertFalse(self.namespace["night_mode_persisted"])
         self.ticks.now = 100
         update()
         self.assertEqual(attempts, [True])
@@ -141,6 +147,66 @@ class NightModeRuntimeTests(unittest.TestCase):
         update()
         self.assertEqual(attempts, [True, True])
         self.assertTrue(self.namespace["night_mode_persisted"])
+
+    def test_flicker_scales_both_wind_components_only_at_night(self):
+        main_path = Path(__file__).resolve().parents[1] / "main.py"
+        module = ast.parse(main_path.read_text())
+        function = next(
+            node for node in module.body
+            if isinstance(node, ast.FunctionDef) and node.name == "light_candle"
+        )
+        multiplier = next(
+            node for node in module.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "NIGHT_FLICKER_MULTIPLIER"
+                    for target in node.targets)
+        )
+
+        class Wind:
+            def get_wind_factor(self):
+                return 10
+
+            def get_intensity(self):
+                return 0.9
+
+        class Random:
+            def uniform(self, minimum, maximum):
+                return minimum
+
+        class Hardware:
+            def __init__(self):
+                self.duties = []
+
+            def set_primary_duties(self, *duties):
+                self.duties.append(duties)
+
+            def set_secondary_duties(self, *duties):
+                self.duties.append(duties)
+                namespace["terminateThread"] = True
+
+        class Time:
+            def sleep_ms(self, milliseconds):
+                pass
+
+        for night, expected in ((False, (23.5, 46.9)), (True, (26.96, 49.84))):
+            with self.subTest(night=night):
+                hardware = Hardware()
+                namespace = {
+                    "wind_manager": Wind(), "candle_running": False,
+                    "terminateThread": False, "night_mode_active": night,
+                    "runtime_settings": {"color_temperature": 0},
+                    "gc": type("GC", (), {"collect": lambda self: None})(),
+                    "random": Random(), "time": Time(), "hardware": hardware,
+                    "update_night_mode_state": lambda: 100,
+                    "scale_brightness": lambda duty, brightness: duty,
+                    "rand_flicker_sleep": lambda: None,
+                }
+                exec(compile(ast.Module(body=[multiplier, function], type_ignores=[]), str(main_path), "exec"), namespace)
+                namespace["light_candle"]()
+                self.assertEqual(len(hardware.duties), 2)
+                for duties in hardware.duties:
+                    for actual, value in zip(duties, expected):
+                        self.assertAlmostEqual(actual, value)
 
     def test_pre_sync_brightness_change_is_the_start_of_the_next_fade(self):
         self.namespace["runtime_settings"]["night_brightness"] = 20
@@ -222,6 +288,7 @@ class NightModeStartupTests(unittest.TestCase):
             if isinstance(node, ast.Assign) and any(
                 isinstance(target, ast.Name) and target.id in (
                     "runtime_settings", "loaded_settings", "night_mode_persisted",
+                    "night_mode_active",
                     "initial_brightness", "night_mode_current", "night_mode_target",
                     "night_mode_fade_from", "night_mode_fade_to",
                 ) for target in node.targets
@@ -254,6 +321,7 @@ class NightModeStartupTests(unittest.TestCase):
             }
             exec(compile(ast.Module(body=startup_nodes, type_ignores=[]), str(main_path), "exec"), namespace)
             self.assertEqual(observed, [expected])
+            self.assertEqual(namespace["night_mode_active"], night)
             self.assertEqual(namespace["night_mode_current"], 10 if night else 100)
 
     def test_failed_initial_sync_keeps_saved_mode_until_retry_succeeds(self):

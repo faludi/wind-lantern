@@ -40,7 +40,7 @@ class WindManagerTests(unittest.TestCase):
         manager = WindManager(flicker_intensity=2, clock=clock, random_source=FixedRandom())
         manager.set_wind(1, 4)
 
-        self.assertAlmostEqual(manager.wind_factor, 2)
+        self.assertAlmostEqual(manager.wind_factor, manager.compress(1) * 2)
         self.assertAlmostEqual(manager.gust_factor, manager.compress(4) * 2)
 
         manager.get_wind_factor()
