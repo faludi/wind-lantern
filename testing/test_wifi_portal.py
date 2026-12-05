@@ -46,10 +46,10 @@ class WifiPortalTests(unittest.TestCase):
         parser = self.render(ssids, ssids[-1])
         choices = [item for item in parser.inputs if item.get("name") == "network"]
 
-        self.assertEqual([item["value"] for item in choices], ["0", "1", "2", "3", "4", "5", "other"])
+        self.assertEqual([item["value"] for item in choices], ["ssid:" + name for name in ssids] + ["other"])
         self.assertIn("checked", choices[5])
         self.assertIn(ssids[-1], [text.strip() for text in parser.text])
-        self.assertEqual(nature_api._provisioning_ssid({"network": "5", "ssid": ""}, ssids), ssids[-1])
+        self.assertEqual(nature_api._provisioning_ssid({"network": "ssid:" + ssids[-1], "ssid": ""}), ssids[-1])
 
     def test_manual_entry_and_empty_scan(self):
         parser = self.render([], "Hidden network")
@@ -59,14 +59,14 @@ class WifiPortalTests(unittest.TestCase):
         self.assertEqual(choice["value"], "other")
         self.assertIn("checked", choice)
         self.assertEqual(manual["value"], "Hidden network")
-        self.assertEqual(nature_api._provisioning_ssid({"network": "other", "ssid": "Hidden network"}, []), "Hidden network")
-        self.assertEqual(nature_api._provisioning_ssid({"network": "99", "ssid": ""}, []), "")
+        self.assertEqual(nature_api._provisioning_ssid({"network": "other", "ssid": "Hidden network"}), "Hidden network")
+        self.assertEqual(nature_api._provisioning_ssid({"network": "99", "ssid": ""}), "")
 
     def test_other_network_is_inside_list_after_scanned_networks(self):
         html = self.client._portal_form(["First", "Second"], "", "", "MAC", "1")
         network_list = html.split('<div class="networks">', 1)[1].split('</div>', 1)[0]
 
-        self.assertLess(network_list.index('value="1"'), network_list.index('value="other"'))
+        self.assertLess(network_list.index('value="ssid:Second"'), network_list.index('value="other"'))
         self.assertIn('id="manual"', html)
         self.assertIn('updateNetwork();', html)
 
@@ -80,6 +80,14 @@ class WifiPortalTests(unittest.TestCase):
         self.assertEqual(password["autocomplete"], "current-password")
         self.assertEqual(len([item for item in parser.inputs if item.get("name") == "wifi_key"]), 1)
 
+    def test_scan_failure_is_distinct_from_an_empty_scan(self):
+        sta = Mock()
+        sta.scan.side_effect = OSError("scan failed")
+        self.assertIsNone(self.client._scan_ssids(sta))
+        sta.scan.side_effect = None
+        sta.scan.return_value = []
+        self.assertEqual(self.client._scan_ssids(sta), [])
+
     def test_submitted_form_resolves_selected_and_manual_names(self):
         class FakeConnection:
             def __init__(self, data):
@@ -91,14 +99,14 @@ class WifiPortalTests(unittest.TestCase):
 
         ssids = ['Cafe & "Guest"', "Second network"]
         for form, expected in (
-            ({"network": "0", "ssid": "", "wifi_key": "password123"}, ssids[0]),
+            ({"network": "ssid:" + ssids[0], "ssid": "", "wifi_key": "password123"}, ssids[0]),
             ({"network": "other", "ssid": "Hidden & cafe", "wifi_key": "password123"}, "Hidden & cafe"),
         ):
             body = urlencode(form).encode()
             request = b"POST /save HTTP/1.1\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body
             method, path, parsed = self.client._read_request(FakeConnection(request))
             self.assertEqual((method, path), ("POST", "/save"))
-            self.assertEqual(nature_api._provisioning_ssid(parsed, ssids), expected)
+            self.assertEqual(nature_api._provisioning_ssid(parsed), expected)
             self.assertEqual(parsed["wifi_key"], "password123")
 
     def test_successful_connection_survives_lost_http_response(self):
@@ -131,7 +139,7 @@ class WifiPortalTests(unittest.TestCase):
         with patch.object(nature_api, "network", fake_network), patch.object(nature_api, "socket", fake_socket), \
              patch.object(nature_api, "time", fake_time), patch.object(self.client, "_scan_ssids", return_value=["Home"]), \
              patch.object(self.client, "_serve_dns"), patch.object(self.client, "_try_sta_connect", return_value=True), \
-             patch.object(self.client, "_read_request", return_value=("POST", "/save", {"network": "0", "wifi_key": "password123"})), \
+             patch.object(self.client, "_read_request", return_value=("POST", "/save", {"network": "ssid:Home", "wifi_key": "password123"})), \
              patch.object(self.client, "_send_http", side_effect=OSError("connection lost")):
             result = self.client.provision_wifi(timeout=5, on_status=states.append)
 
@@ -140,7 +148,8 @@ class WifiPortalTests(unittest.TestCase):
 
 
 class ProvisioningFlowTests(unittest.TestCase):
-    def run_flow(self, requests, outcomes, save=None, max_attempts=2, lose_response=False, timeout=60, tick_deltas=None):
+    def run_flow(self, requests, outcomes, save=None, max_attempts=2, lose_response=False, timeout=60, tick_deltas=None,
+                 scan_results=None):
         events = []
 
         class FakeWlan:
@@ -211,7 +220,8 @@ class ProvisioningFlowTests(unittest.TestCase):
                 save(ssid, password)
 
         with patch.object(nature_api, "network", fake_network), patch.object(nature_api, "socket", fake_socket), \
-             patch.object(nature_api, "time", fake_time), patch.object(client, "_scan_ssids", return_value=["Home"]), \
+             patch.object(nature_api, "time", fake_time), \
+             patch.object(client, "_scan_ssids", side_effect=scan_results if scan_results is not None else itertools.repeat(["Home"])), \
              patch.object(client, "_serve_dns"), patch.object(client, "_try_sta_connect", side_effect=connect), \
              patch.object(client, "_read_request", side_effect=lambda connection: connection.request):
             try:
@@ -223,7 +233,7 @@ class ProvisioningFlowTests(unittest.TestCase):
 
     def test_success_is_saved_before_reporting_and_waits_for_done(self):
         requests = [
-            ("POST", "/save", {"network": "0", "wifi_key": "password123"}),
+            ("POST", "/save", {"network": "ssid:Home", "wifi_key": "password123"}),
             ("GET", "/status", {}),
             ("POST", "/finish", {}),
         ]
@@ -241,7 +251,7 @@ class ProvisioningFlowTests(unittest.TestCase):
         self.assertFalse(access_point.enabled)
 
     def test_disconnected_submit_still_saves_and_times_out_successfully(self):
-        requests = [("POST", "/save", {"network": "0", "wifi_key": "password123"})]
+        requests = [("POST", "/save", {"network": "ssid:Home", "wifi_key": "password123"})]
         result, _, events, access_point = self.run_flow(requests, [True], lose_response=True)
 
         self.assertEqual(result, ("Home", "password123"))
@@ -249,7 +259,7 @@ class ProvisioningFlowTests(unittest.TestCase):
         self.assertFalse(access_point.enabled)
 
     def test_submission_accepted_before_timeout_is_processed(self):
-        requests = [("POST", "/save", {"network": "0", "wifi_key": "password123"})]
+        requests = [("POST", "/save", {"network": "ssid:Home", "wifi_key": "password123"})]
         result, _, events, _ = self.run_flow(requests, [True], timeout=0.5)
 
         self.assertEqual(result, ("Home", "password123"))
@@ -263,7 +273,7 @@ class ProvisioningFlowTests(unittest.TestCase):
             saved.append(True)
 
         saved = []
-        submit = ("POST", "/save", {"network": "0", "wifi_key": "password123"})
+        submit = ("POST", "/save", {"network": "ssid:Home", "wifi_key": "password123"})
         requests = [submit, ("GET", "/status", {}), submit, ("GET", "/status-page", {}), ("POST", "/finish", {})]
         result, connections, events, _ = self.run_flow(requests, [True, True], save=save)
 
@@ -276,7 +286,7 @@ class ProvisioningFlowTests(unittest.TestCase):
         self.assertEqual(events.count("success"), 1)
 
     def test_failed_connection_is_visible_before_setup_ends(self):
-        requests = [("POST", "/save", {"network": "0", "wifi_key": "password123"}), ("GET", "/status", {})]
+        requests = [("POST", "/save", {"network": "ssid:Home", "wifi_key": "password123"}), ("GET", "/status", {})]
         result, connections, events, _ = self.run_flow(requests, [False], max_attempts=1)
 
         self.assertIsInstance(result, nature_api.WifiConnectError)
@@ -284,6 +294,51 @@ class ProvisioningFlowTests(unittest.TestCase):
         self.assertEqual(failure["state"], "ended")
         self.assertNotIn("save", events)
         self.assertNotIn("success", events)
+
+    def test_refresh_rescans_and_old_selection_still_connects_to_same_network(self):
+        requests = [
+            ("GET", "/", {}),
+            ("GET", "/refresh", {}),
+            ("GET", "/refresh", {}),
+            ("POST", "/save", {"network": "ssid:Home", "wifi_key": "password123"}),
+            ("POST", "/finish", {}),
+        ]
+        result, connections, _, _ = self.run_flow(
+            requests, [True], scan_results=[["Home"], ["Other"], ["Other", "New"]])
+
+        self.assertEqual(result, ("Home", "password123"))
+        self.assertIn(b'action="/refresh"', connections[0].response)
+        self.assertIn(b'value="ssid:Other"', connections[1].response)
+        self.assertNotIn(b'value="ssid:Home"', connections[1].response)
+        self.assertIn(b'value="ssid:New"', connections[2].response)
+        self.assertIn(b"Cache-Control: no-store", connections[2].response)
+
+    def test_failed_refresh_reports_error_and_keeps_previous_networks(self):
+        requests = [
+            ("GET", "/refresh", {}),
+            ("GET", "/", {}),
+            ("POST", "/save", {"network": "ssid:Home", "wifi_key": "password123"}),
+            ("POST", "/finish", {}),
+        ]
+        result, connections, _, _ = self.run_flow(requests, [True], scan_results=[["Home"], None])
+
+        self.assertEqual(result, ("Home", "password123"))
+        self.assertIn(b"503 Service Unavailable", connections[0].response)
+        self.assertIn(b"Could not scan for networks", connections[0].response)
+        self.assertIn(b'value="ssid:Home"', connections[1].response)
+
+    def test_initial_scan_failure_can_be_refreshed(self):
+        requests = [
+            ("GET", "/", {}),
+            ("GET", "/refresh", {}),
+            ("POST", "/save", {"network": "ssid:Home", "wifi_key": "password123"}),
+            ("POST", "/finish", {}),
+        ]
+        result, connections, _, _ = self.run_flow(requests, [True], scan_results=[None, ["Home"]])
+
+        self.assertEqual(result, ("Home", "password123"))
+        self.assertIn(b"Could not scan for networks", connections[0].response)
+        self.assertIn(b'value="ssid:Home"', connections[1].response)
 
     def test_no_script_success_page_escapes_network_name(self):
         requests = [

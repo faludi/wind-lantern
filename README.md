@@ -41,7 +41,7 @@ The local timezone offset used for night mode is refreshed at startup and after 
 
 1. Install MicroPython on the Pico W and copy the firmware modules from this repository to the device. `main.py` is the startup module.
 2. Copy `secrets-example.py` to `secrets.py` and set `WIFI_SSID` and `WIFI_PASSWORD`. Keep the completed `secrets.py` out of source control.
-3. To provision Wi-Fi without editing `secrets.py`, hold the setup button low on GP16 while the device starts. Join the `WindLantern-Setup-<last-four-MAC>` access point and submit the network credentials. The setup portal is open and times out after ten minutes.
+3. To provision Wi-Fi without editing `secrets.py`, hold the setup button low on GP16 while the device starts. Join the `WindLantern-Setup-<last-four-MAC>` access point and submit the network credentials. Select **Refresh networks** if your network is not listed. The setup portal is open and times out after ten minutes.
 4. For the multi-lantern dashboard and database setup, follow [testing/setup.md](testing/setup.md).
 
 ## Development Checks
