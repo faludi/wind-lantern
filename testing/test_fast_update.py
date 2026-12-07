@@ -83,16 +83,20 @@ class FastUpdateTests(unittest.TestCase):
                 ticks.now += milliseconds
 
         class Mode:
+            def active(self):
+                return False
+
             def request(self):
                 requests.append(ticks.now)
                 return True
 
-        async def acknowledge():
+        async def acknowledge(_duration_ms):
             pass
 
         namespace = {"time": ticks, "asyncio": Async(), "hardware": Hardware(),
                      "wdt": Watchdog(), "fast_update": Mode(),
-                     "acknowledge_fast_update": acknowledge}
+                     "acknowledge_fast_update": acknowledge,
+                     "FAST_UPDATE_ACKNOWLEDGMENT_MS": 1000}
         exec(compile(ast.Module(body=[function], type_ignores=[]), str(main_path), "exec"), namespace)
         wait = namespace["wait_with_watchdog"]
         held, requested = asyncio.run(wait(1000, False))
@@ -101,7 +105,7 @@ class FastUpdateTests(unittest.TestCase):
         self.assertTrue(requested)
         self.assertEqual(len(requests), 2)
 
-    def test_button_acknowledgment_holds_full_green_for_500ms(self):
+    def test_button_acknowledgment_holds_full_green_for_1000ms(self):
         main_path = Path(__file__).resolve().parents[1] / "main.py"
         module = ast.parse(main_path.read_text())
         functions = [node for node in module.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -133,20 +137,57 @@ class FastUpdateTests(unittest.TestCase):
                 self_test.assertFalse(lock.acquire(blocking=False))
 
         class Mode:
+            def active(self):
+                return False
+
             def request(self):
                 return True
 
         self_test = self
         namespace = {"time": ticks, "asyncio": Async(), "hardware": hardware, "wdt": Watchdog(),
-                     "fast_update": Mode(), "candle_output_lock": lock, "FAST_UPDATE_ACKNOWLEDGMENT_MS": 500}
+                     "fast_update": Mode(), "candle_output_lock": lock, "FAST_UPDATE_ACKNOWLEDGMENT_MS": 1000}
         exec(compile(ast.Module(body=functions, type_ignores=[]), str(main_path), "exec"), namespace)
         held, requested = asyncio.run(namespace["wait_with_watchdog"](1000, False))
         self.assertTrue(held)
         self.assertTrue(requested)
-        self.assertEqual(sleeps, [500])
+        self.assertEqual(sleeps, [1000])
         namespace["set_candle_output"](hardware.set_primary_duties, 3, 30)
         namespace["set_candle_output"](hardware.set_secondary_duties, 3, 30)
         self.assertEqual([pwm.duty for pwm in FakePWM.instances], [1966, 19660, 1966, 19660])
+
+    def test_active_fast_mode_button_acknowledges_for_200ms(self):
+        main_path = Path(__file__).resolve().parents[1] / "main.py"
+        module = ast.parse(main_path.read_text())
+        function = next(node for node in module.body if isinstance(node, ast.AsyncFunctionDef)
+                        and node.name == "wait_with_watchdog")
+        ticks = FakeTicks()
+        acknowledgments = []
+
+        class Async:
+            async def sleep_ms(self, milliseconds):
+                ticks.now += milliseconds
+
+        class Mode:
+            def active(self):
+                return True
+
+            def request(self):
+                return False
+
+        async def acknowledge(duration_ms):
+            acknowledgments.append(duration_ms)
+
+        namespace = {
+            "time": ticks, "asyncio": Async(),
+            "hardware": type("Hardware", (), {"setup_button_pressed": lambda self: True})(),
+            "wdt": type("Watchdog", (), {"feed": lambda self: None})(),
+            "fast_update": Mode(),
+            "acknowledge_fast_update": acknowledge,
+            "FAST_UPDATE_ACTIVE_ACKNOWLEDGMENT_MS": 200,
+        }
+        exec(compile(ast.Module(body=[function], type_ignores=[]), str(main_path), "exec"), namespace)
+        self.assertEqual(asyncio.run(namespace["wait_with_watchdog"](100, False)), (True, False))
+        self.assertEqual(acknowledgments, [200])
 
     def test_rejected_button_request_does_not_acknowledge(self):
         main_path = Path(__file__).resolve().parents[1] / "main.py"
@@ -160,14 +201,17 @@ class FastUpdateTests(unittest.TestCase):
             async def sleep_ms(self, milliseconds):
                 ticks.now += milliseconds
 
-        async def acknowledge():
+        async def acknowledge(_duration_ms):
             acknowledgments.append(True)
 
         namespace = {
             "time": ticks, "asyncio": Async(),
             "hardware": type("Hardware", (), {"setup_button_pressed": lambda self: True})(),
             "wdt": type("Watchdog", (), {"feed": lambda self: None})(),
-            "fast_update": type("Mode", (), {"request": lambda self: False})(),
+            "fast_update": type("Mode", (), {
+                "active": lambda self: False,
+                "request": lambda self: False,
+            })(),
             "acknowledge_fast_update": acknowledge,
         }
         exec(compile(ast.Module(body=[function], type_ignores=[]), str(main_path), "exec"), namespace)
