@@ -34,11 +34,13 @@ The settings flow is:
 
 If the server cannot be reached, the device continues using its local settings. The firmware also refreshes weather data periodically and uses the configured address to resolve its location and timezone.
 
-During normal operation, press the setup button once to request fast update mode. The lantern immediately contacts the server, then checks settings every five seconds for two hours. If the server is unreachable, the request is saved and retried; the two hours begin when the server accepts it. A press while fast mode is active does not extend or disable it. Holding the button during startup still opens Wi-Fi setup.
+During normal operation, press the setup button once to request fast update mode. The lantern turns green at full brightness for half a second to acknowledge the request, then contacts the server and checks settings every five seconds for two hours. If the server is unreachable, the request is saved and retried; the two hours begin when the server accepts it. A press while fast mode is active does not extend or disable it. Holding the button during startup still opens Wi-Fi setup.
 
 The active expiry is saved locally as well as on the server, so fast polling resumes after a reboot even if the server is temporarily unreachable. If neither time synchronization nor a retained clock is available after a reboot, the lantern uses the last known remaining duration until it can synchronize; its local timeout may then run late. The server still expires the mode at the original time.
 
 The dashboard switch can also enable or disable fast mode. Remote activation expires two hours after it is switched on, even if the lantern has not yet checked in. The displayed start time is an estimate based on the last check-in, and an offline lantern may not enter fast mode before it expires. Disable takes effect on the next check-in. Change `FAST_UPDATE_INTERVAL_MS` in `fast_update.py` and `FAST_UPDATE_DURATION_SECONDS` in `html/fast_update.php` to adjust the polling interval and duration.
+
+Slider adjustments save automatically after a short pause; a centered spinner appears until saving completes. Errors remain visible with a retry option. Other fields still require **Update Settings**, and endpoint and default-setting confirmations remain in place. Auto-save does not make the lantern check in sooner unless fast update mode is active.
 
 The dashboard shows **Waiting for Lantern**, **Applied**, **Failed**, or **Offline** for the latest saved settings. Applied means the lantern reported that it applied and saved that revision; brightness can still take 15 seconds to fade. Offline is estimated from the last check-in and polling interval, with a 60-second allowance. The status does not confirm that a physical light or weather service is working. Devices running older firmware cannot acknowledge revisions.
 
@@ -65,6 +67,7 @@ php testing/test_settings_actions.php
 php testing/test_fast_update.php
 php testing/test_admin_actions.php
 node testing/test_fast_update_ui.js
+node testing/test_slider_autosave.js
 ```
 
 The hardware simulator in `testing/lantern_test.py` requires a MicroPython environment and the lantern hardware connected. The host test suite does not require a Pico.

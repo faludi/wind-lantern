@@ -200,6 +200,7 @@ class NightModeRuntimeTests(unittest.TestCase):
                     "update_night_mode_state": lambda: 100,
                     "scale_brightness": lambda duty, brightness: duty,
                     "rand_flicker_sleep": lambda: None,
+                    "set_candle_output": lambda setter, red, green: setter(red, green),
                 }
                 exec(compile(ast.Module(body=[multiplier, function], type_ignores=[]), str(main_path), "exec"), namespace)
                 namespace["light_candle"]()

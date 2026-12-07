@@ -3,6 +3,48 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/db.php';
 
+function validate_slider_submission(array $values, array $settingsFields, array $sliderFields): array {
+    $errors = [];
+    $validated = [];
+    if (!$values) {
+        return ['values' => [], 'errors' => ['Settings' => 'No slider settings were submitted.']];
+    }
+    foreach ($values as $key => $raw) {
+        if (!is_string($key) || !in_array($key, $sliderFields, true) || !is_scalar($raw)) {
+            $errors['Settings'] = 'Invalid slider setting.';
+            continue;
+        }
+        $field = $settingsFields[$key];
+        $min = $field['ui_min'] ?? $field['min'];
+        $max = $field['ui_max'] ?? $field['max'];
+        $validated[$key] = $field['type'] === 'float'
+            ? validate_float_range((string)$raw, (float)$min, (float)$max, $field['label'], $errors)
+            : validate_int_range((string)$raw, (int)$min, (int)$max, $field['label'], $errors);
+    }
+    return ['values' => $validated, 'errors' => $errors];
+}
+
+function persist_slider_settings(PDO $pdo, int $lanternId, array $values, array $sliderFields): void {
+    if (!$values) throw new InvalidArgumentException('No slider settings were submitted.');
+    $assignments = [];
+    $comparisons = [];
+    $parameters = ['id' => $lanternId];
+    foreach ($values as $key => $value) {
+        if (!in_array($key, $sliderFields, true) || !is_numeric($value)) {
+            throw new InvalidArgumentException('Invalid slider setting.');
+        }
+        $assignments[] = "$key = :value_$key";
+        $comparisons[] = "$key <> :compare_$key";
+        $parameters["value_$key"] = $value;
+        $parameters["compare_$key"] = $value;
+    }
+    $sql = 'UPDATE lanterns SET settings_revision = settings_revision + CASE WHEN ('
+        . implode(' OR ', $comparisons) . ') THEN 1 ELSE 0 END, '
+        . implode(', ', $assignments) . ' WHERE id = :id';
+    $statement = $pdo->prepare($sql);
+    $statement->execute($parameters);
+}
+
 function validate_lantern_settings_submission(array $post, array $settingsFields, array $lantern, bool $isAdmin): array {
     $fieldErrors = [];
     $data = [];

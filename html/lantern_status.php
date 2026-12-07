@@ -46,6 +46,7 @@ try {
     $now = time();
     echo json_encode([
         'status' => lantern_update_status($lantern, $now),
+        'settings_revision' => (int)$lantern['settings_revision'],
         'last_checkin' => $lantern['last_checkin'] ? (int)strtotime((string)$lantern['last_checkin']) : 0,
         'interval' => (int)($lantern['last_poll_seconds'] ?: (int)$lantern['settings_update_interval'] * 60),
         'fast_update_until' => (int)$lantern['fast_update_until'],

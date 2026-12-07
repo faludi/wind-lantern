@@ -25,6 +25,13 @@ $settingsFields = lantern_settings_schema();
 
 $sliderFields = ['lantern_brightness', 'night_brightness', 'settings_update_interval', 'color_temperature', 'flicker_intensity'];
 
+if (($_POST['action'] ?? '') === 'autosave_sliders' && empty($_SESSION['user_id'])) {
+    http_response_code(401);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['error' => 'Your session has expired. Please sign in again.']);
+    exit;
+}
+
 $data = [];
 foreach ($settingsFields as $key => $field) {
     $data[$key] = $field['default'];
@@ -111,6 +118,51 @@ try {
                 }
             } elseif (!$lantern || (int)($_POST['lantern_id'] ?? 0) !== (int)$lantern['id']) {
                 $errors[] = 'Lantern not found.';
+                if (($_POST['action'] ?? '') === 'autosave_sliders') {
+                    http_response_code(404);
+                    header('Content-Type: application/json; charset=utf-8');
+                    echo json_encode(['error' => 'Lantern not found.']);
+                    exit;
+                }
+            } elseif (($_POST['action'] ?? '') === 'autosave_sliders') {
+                header('Content-Type: application/json; charset=utf-8');
+                header('Cache-Control: no-store, max-age=0');
+                $values = $_POST['values'] ?? null;
+                if (!is_array($values)) {
+                    http_response_code(400);
+                    echo json_encode(['error' => 'Invalid slider settings.']);
+                    exit;
+                }
+                $validation = validate_slider_submission($values, $settingsFields, $sliderFields);
+                if ($validation['errors']) {
+                    http_response_code(422);
+                    echo json_encode(['error' => implode(' ', $validation['errors'])]);
+                    exit;
+                }
+                $changes = [];
+                foreach ($validation['values'] as $key => $value) {
+                    if ((float)$value !== (float)$lantern[$key]) {
+                        $changes[] = "{$settingsFields[$key]['label']}: {$lantern[$key]} -> $value";
+                    }
+                }
+                persist_slider_settings($pdo, (int)$lantern['id'], $validation['values'], $sliderFields);
+                $statement = $pdo->prepare('SELECT settings_revision, reported_revision, reported_status, last_checkin, last_poll_seconds, settings_update_interval, fast_update_until FROM lanterns WHERE id = :id');
+                $statement->execute(['id' => $lantern['id']]);
+                $updated = $statement->fetch();
+                if (!$updated) throw new RuntimeException('Lantern not found after saving.');
+                if ($changes) {
+                    @mail(
+                        'rob@faludi.com',
+                        'Wind Lantern Settings Update',
+                        "Lantern: {$lantern['mac_address']}\n" . implode("\n", $changes),
+                        'From: rob@faludi.com'
+                    );
+                }
+                echo json_encode([
+                    'settings_revision' => (int)$updated['settings_revision'],
+                    'status' => lantern_update_status($updated, time()),
+                ]);
+                exit;
             } elseif (($_POST['action'] ?? '') === 'fast_update') {
                 $enabled = ($_POST['enabled'] ?? '') === '1';
                 $expires = $enabled ? time() + FAST_UPDATE_DURATION_SECONDS : 0;
@@ -158,7 +210,9 @@ try {
     if (($_POST['ajax'] ?? '') === '1') {
         http_response_code(500);
         header('Content-Type: application/json; charset=utf-8');
-        echo json_encode(['error' => 'Unable to update fast mode.']);
+        echo json_encode(['error' => ($_POST['action'] ?? '') === 'autosave_sliders'
+            ? 'Unable to save slider settings. Please try again.'
+            : 'Unable to update fast mode.']);
         exit;
     }
     $errors[] = 'The database is unavailable. Please try again later.';
@@ -625,6 +679,38 @@ body {
 }
 
 /* Buttons */
+.slider-save-indicator {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    z-index: 1000;
+    display: grid;
+    place-items: center;
+    width: 80px;
+    height: 80px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.9);
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+}
+.slider-save-indicator[hidden] {
+    display: none;
+}
+.slider-save-indicator svg {
+    width: 58px;
+    height: 58px;
+    animation: slider-save-spin 1s steps(12) infinite;
+}
+@keyframes slider-save-spin {
+    to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .slider-save-indicator svg {
+        animation: none;
+    }
+}
+
 .btn-row {
     margin-top: 10px;
 }
@@ -962,6 +1048,7 @@ body {
                     <div class="section-caption">
                         Wind Lanterns update their settings at regular intervals.
                     </div>
+                    <div class="field-hint">Slider changes save automatically. Use Update Settings for other changes.</div>
 
                     <?php if ($lantern): ?>
                     <form method="post" id="fast-update-form" class="fast-update-form"
@@ -1143,6 +1230,8 @@ body {
                             <button class="btn btn-default-settings" type="button" data-reset-defaults>
                                 Use Default Settings
                             </button>
+                            <span id="slider-save-status" role="status" aria-live="polite"></span>
+                            <button type="button" id="slider-save-retry" hidden>Retry saving sliders</button>
                         </div>
                     </form>
                 </section>
@@ -1234,6 +1323,24 @@ body {
     </div>
 </div>
 <div class="tatami-stripes"></div>
+<div id="slider-save-indicator" class="slider-save-indicator" role="status" aria-label="Saving slider settings" hidden>
+    <svg viewBox="0 0 64 64" aria-hidden="true">
+        <g fill="currentColor">
+            <rect x="29" y="2" width="6" height="14" rx="3" opacity="1"/>
+            <rect x="29" y="2" width="6" height="14" rx="3" opacity=".92" transform="rotate(-30 32 32)"/>
+            <rect x="29" y="2" width="6" height="14" rx="3" opacity=".84" transform="rotate(-60 32 32)"/>
+            <rect x="29" y="2" width="6" height="14" rx="3" opacity=".76" transform="rotate(-90 32 32)"/>
+            <rect x="29" y="2" width="6" height="14" rx="3" opacity=".68" transform="rotate(-120 32 32)"/>
+            <rect x="29" y="2" width="6" height="14" rx="3" opacity=".60" transform="rotate(-150 32 32)"/>
+            <rect x="29" y="2" width="6" height="14" rx="3" opacity=".52" transform="rotate(-180 32 32)"/>
+            <rect x="29" y="2" width="6" height="14" rx="3" opacity=".44" transform="rotate(-210 32 32)"/>
+            <rect x="29" y="2" width="6" height="14" rx="3" opacity=".36" transform="rotate(-240 32 32)"/>
+            <rect x="29" y="2" width="6" height="14" rx="3" opacity=".28" transform="rotate(-270 32 32)"/>
+            <rect x="29" y="2" width="6" height="14" rx="3" opacity=".20" transform="rotate(-300 32 32)"/>
+            <rect x="29" y="2" width="6" height="14" rx="3" opacity=".12" transform="rotate(-330 32 32)"/>
+        </g>
+    </svg>
+</div>
 <script>
 const fastForm = document.querySelector('.fast-update-form');
 const fastSwitch = document.getElementById('fast-update-switch');
@@ -1278,6 +1385,7 @@ if (fastForm && fastSwitch) {
 }
 
 const settingsStatus = document.getElementById('settings-status');
+let latestSavedRevision = 0;
 if (settingsStatus && fastForm) {
     const refreshStatus = async () => {
         if (document.hidden) return;
@@ -1285,7 +1393,7 @@ if (settingsStatus && fastForm) {
             const response = await fetch(`lantern_status.php?lantern=${encodeURIComponent(fastForm.querySelector('[name="lantern_id"]').value)}`, {cache: 'no-store'});
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const status = await response.json();
-            settingsStatus.textContent = status.status;
+            if (status.settings_revision >= latestSavedRevision) settingsStatus.textContent = status.status;
             fastForm.dataset.lastCheckin = status.last_checkin;
             fastForm.dataset.interval = status.interval;
             fastForm.dataset.fastUntil = status.fast_update_until;
@@ -1341,6 +1449,112 @@ document.querySelectorAll('[data-slider-for]').forEach((slider) => {
         }
     });
 });
+
+const settingsForm = document.querySelector('.settings-form');
+const sliderSaveStatus = document.getElementById('slider-save-status');
+const sliderSaveRetry = document.getElementById('slider-save-retry');
+const sliderSaveIndicator = document.getElementById('slider-save-indicator');
+if (settingsForm && sliderSaveStatus && sliderSaveRetry && sliderSaveIndicator) {
+    const SLIDER_SAVE_DEBOUNCE_MS = 700;
+    const pending = new Map();
+    const invalidFields = new Set();
+    const buttons = settingsForm.querySelectorAll('.btn-row button');
+    let timer = null;
+    let saving = false;
+
+    const setBusy = (busy) => {
+        buttons.forEach((button) => { button.disabled = busy; });
+        sliderSaveIndicator.hidden = !busy;
+    };
+
+    const scheduleSave = () => {
+        clearTimeout(timer);
+        sliderSaveRetry.hidden = true;
+        sliderSaveStatus.textContent = invalidFields.size ? 'Enter a valid slider value.' : '';
+        setBusy(true);
+        timer = setTimeout(savePending, SLIDER_SAVE_DEBOUNCE_MS);
+    };
+
+    async function savePending() {
+        timer = null;
+        if (saving || !pending.size) return;
+        const values = new Map(pending);
+        pending.clear();
+        saving = true;
+        const data = new FormData();
+        data.set('action', 'autosave_sliders');
+        data.set('ajax', '1');
+        data.set('lantern_id', settingsForm.querySelector('[name="lantern_id"]').value);
+        data.set('csrf_token', settingsForm.querySelector('[name="csrf_token"]').value);
+        values.forEach((value, key) => data.set(`values[${key}]`, value));
+        try {
+            const response = await fetch(window.location.href, {method: 'POST', body: data});
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+            if (!Number.isInteger(result.settings_revision) || typeof result.status !== 'string') {
+                throw new Error('Invalid response from server.');
+            }
+            latestSavedRevision = Math.max(latestSavedRevision, result.settings_revision);
+            if (settingsStatus) settingsStatus.textContent = result.status;
+            if (!pending.size) sliderSaveStatus.textContent = invalidFields.size
+                ? 'Enter a valid slider value.' : '';
+        } catch (error) {
+            values.forEach((value, key) => {
+                if (!pending.has(key)) pending.set(key, value);
+            });
+            sliderSaveStatus.textContent = `Slider save failed: ${error.message}`;
+            sliderSaveRetry.hidden = false;
+            clearTimeout(timer);
+            timer = null;
+            console.error('Unable to save slider settings:', error);
+        } finally {
+            saving = false;
+            if (pending.size && sliderSaveRetry.hidden && timer === null) {
+                scheduleSave();
+            } else if (timer === null) {
+                setBusy(false);
+            }
+        }
+    }
+
+    const queueSlider = (key, field) => {
+        if (field.type === 'number' && (!field.value || !field.checkValidity())) {
+            invalidFields.add(key);
+            pending.delete(key);
+            sliderSaveStatus.textContent = 'Enter a valid slider value.';
+            if (!pending.size && !saving) {
+                clearTimeout(timer);
+                timer = null;
+                setBusy(false);
+            }
+            return;
+        }
+        invalidFields.delete(key);
+        pending.set(key, field.value);
+        scheduleSave();
+    };
+
+    settingsForm.querySelectorAll('[data-slider-for]').forEach((slider) => {
+        const field = document.getElementById(slider.dataset.sliderFor);
+        if (!field) return;
+        slider.addEventListener('input', () => queueSlider(field.name, field));
+        field.addEventListener('input', () => queueSlider(field.name, field));
+    });
+    const colorSlider = settingsForm.querySelector('[name="color_temperature"]');
+    if (colorSlider) colorSlider.addEventListener('input', () => queueSlider(colorSlider.name, colorSlider));
+    const flickerSlider = settingsForm.querySelector('[data-flicker-slider]');
+    const flickerField = settingsForm.querySelector('[name="flicker_intensity"]');
+    if (flickerSlider && flickerField) {
+        flickerSlider.addEventListener('input', () => queueSlider(flickerField.name, flickerField));
+    }
+    sliderSaveRetry.addEventListener('click', scheduleSave);
+    settingsForm.addEventListener('submit', (event) => {
+        if (saving || timer !== null) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
+    }, true);
+}
 
 document.querySelectorAll('.settings-form [data-reset-defaults]').forEach((button) => {
     const form = button.closest('form');
