@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const FAST_UPDATE_DURATION_SECONDS = 8 * 60 * 60;
+const FAST_UPDATE_DURATION_SECONDS = 2 * 60 * 60;
 function fast_update_active(array $lantern, int $now): bool {
     return (int)$lantern['fast_update_until'] > $now;
 }

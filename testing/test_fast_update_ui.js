@@ -8,7 +8,7 @@ const script = page.match(/<script>\s*([\s\S]*?)\s*<\/script>/)[1];
 const listeners = {};
 const fields = {enabled: {value: '1'}, lantern_id: {value: '3'}};
 const form = {
-    dataset: {serverNow: '1000', lastCheckin: '900', interval: '900', duration: '28800'},
+    dataset: {serverNow: '1000', lastCheckin: '900', interval: '900', duration: '7200'},
     querySelector: (selector) => fields[selector.match(/name="([^"]+)"/)[1]],
 };
 const toggle = {
@@ -41,7 +41,7 @@ const context = {
     FormData: FormDataStub,
     fetch: async (url, options) => {
         requests.push({url, options});
-        return {ok: true, json: async () => ({fast_update_until: 29800, now: 1000, message: 'Fast update requested.'})};
+        return {ok: true, json: async () => ({fast_update_until: 8200, now: 1000, message: 'Fast update requested.'})};
     },
     setInterval: () => {},
     console,

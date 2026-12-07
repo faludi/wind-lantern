@@ -629,6 +629,13 @@ body {
     margin-top: 10px;
 }
 
+.settings-form .btn-row {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 16px;
+}
+
 .btn {
     display: inline-flex;
     align-items: center;
@@ -957,7 +964,7 @@ body {
                     </div>
 
                     <?php if ($lantern): ?>
-                    <form method="post" class="fast-update-form"
+                    <form method="post" id="fast-update-form" class="fast-update-form"
                         data-fast-until="<?= (int)$lantern['fast_update_until'] ?>"
                         data-last-checkin="<?= $lantern['last_checkin'] ? (int)strtotime((string)$lantern['last_checkin']) : 0 ?>"
                         data-interval="<?= (int)($lantern['last_poll_seconds'] ?: (int)$lantern['settings_update_interval'] * 60) ?>"
@@ -967,12 +974,6 @@ body {
                         <input type="hidden" name="lantern_id" value="<?= (int)$lantern['id'] ?>">
                         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf_token) ?>">
                         <input type="hidden" name="enabled" value="<?= fast_update_active($lantern, time()) ? '0' : '1' ?>">
-                        <label for="fast-update-switch">
-                            <input type="checkbox" id="fast-update-switch" role="switch" <?= fast_update_active($lantern, time()) ? 'checked' : '' ?>>
-                            Fast update mode
-                        </label>
-                        <div class="field-hint">Request frequent checks for a limited time; the lantern switches modes at its next check-in.</div>
-                        <div id="fast-update-message" role="status" aria-live="polite"></div>
                     </form>
                     <?php endif; ?>
 
@@ -1123,18 +1124,25 @@ body {
                             <?php if (!empty($fieldErrors[$field['label']])): ?>
                                 <div class="field-error"><?= htmlspecialchars($fieldErrors[$field['label']]) ?></div>
                             <?php endif; ?>
+                            <?php if ($key === 'settings_update_interval' && $lantern): ?>
+                                <div class="fast-update-controls">
+                                    <label for="fast-update-switch">
+                                        <input type="checkbox" id="fast-update-switch" form="fast-update-form" role="switch" <?= fast_update_active($lantern, time()) ? 'checked' : '' ?>>
+                                        Fast update mode
+                                    </label>
+                                    <div class="field-hint">Settings updates will be implemented immediately. Expires after <?= (int)(FAST_UPDATE_DURATION_SECONDS / 3600) ?> hours.</div>
+                                    <div id="fast-update-message" role="status" aria-live="polite"></div>
+                                </div>
+                            <?php endif; ?>
                         <?php endforeach; ?>
 
                         <div class="btn-row">
-                            <button class="btn btn-default-settings" type="button" data-reset-defaults>
-                                Use Default Settings
-                            </button>
                             <button class="btn btn-update" type="submit">
                                 UPDATE SETTINGS
                             </button>
-                            <?php if ($lantern): ?>
-                            <span id="settings-status" role="status" aria-live="polite"><?= htmlspecialchars(lantern_update_status($lantern, time())) ?></span>
-                            <?php endif; ?>
+                            <button class="btn btn-default-settings" type="button" data-reset-defaults>
+                                Use Default Settings
+                            </button>
                         </div>
                     </form>
                 </section>
@@ -1220,6 +1228,7 @@ body {
                 Firmware version:
                 <?= $lantern['firmware_version'] ? htmlspecialchars((string)$lantern['firmware_version']) : 'unknown' ?>
             </div>
+            <div class="checkin-note" id="settings-status" role="status" aria-live="polite"><?= htmlspecialchars(lantern_update_status($lantern, time())) ?></div>
         <?php endif; ?>
         <?php endif; ?>
     </div>

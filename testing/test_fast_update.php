@@ -17,6 +17,7 @@ $pdo->exec('CREATE TABLE lanterns (
 $pdo->exec("INSERT INTO lanterns VALUES ('AABBCCDDEEFF', 1, 0, NULL, 2, 0, NULL)");
 $row = fn() => $pdo->query('SELECT * FROM lanterns')->fetch(PDO::FETCH_ASSOC);
 $id = '0123456789abcdef';
+expect_value(2 * 60 * 60, FAST_UPDATE_DURATION_SECONDS, 'Fast mode duration is two hours');
 activate_fast_update($pdo, 'AABBCCDDEEFF', $id, 1000);
 expect_value(1000 + FAST_UPDATE_DURATION_SECONDS, (int)$row()['fast_update_until'], 'Button activates fast mode');
 activate_fast_update($pdo, 'AABBCCDDEEFF', $id, 2000);

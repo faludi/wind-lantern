@@ -51,10 +51,10 @@ class FastUpdateTests(unittest.TestCase):
             ticks = FakeTicks()
             ticks.now = ticks.period - 1000
             mode = FastUpdate(ticks, os.path.join(directory, "request.json"))
-            mode.set_remaining(8 * 60 * 60)
+            mode.set_remaining(2 * 60 * 60)
             self.assertTrue(mode.active())
             self.assertFalse(mode.request())
-            ticks.now = ticks.ticks_add(ticks.now, 8 * 60 * 60 * 1000)
+            ticks.now = ticks.ticks_add(ticks.now, 2 * 60 * 60 * 1000)
             self.assertFalse(mode.active())
             self.assertTrue(mode.request())
 
@@ -100,14 +100,14 @@ class FastUpdateTests(unittest.TestCase):
             state = os.path.join(directory, "state.json")
             ticks = FakeTicks()
             mode = FastUpdate(ticks, request, state)
-            self.assertTrue(mode.set_remote(29800, 28800))
+            self.assertTrue(mode.set_remote(8200, 7200))
             ticks.wall += 3600
             restarted = FastUpdate(ticks, request, state)
             restarted.restore(True)
             self.assertTrue(restarted.active())
-            ticks.now += 25200 * 1000
+            ticks.now += 3600 * 1000
             self.assertFalse(restarted.active())
-            ticks.wall = 29800
+            ticks.wall = 8200
             restarted.restore(True)
             self.assertFalse(os.path.exists(state))
 
@@ -117,12 +117,12 @@ class FastUpdateTests(unittest.TestCase):
             state = os.path.join(directory, "state.json")
             ticks = FakeTicks()
             mode = FastUpdate(ticks, request, state)
-            self.assertTrue(mode.set_remote(29800, 28800))
+            self.assertTrue(mode.set_remote(8200, 7200))
             ticks.wall = 0
             restarted = FastUpdate(ticks, request, state)
             restarted.restore(False)
             self.assertTrue(restarted.active())
-            ticks.wall = 29800
+            ticks.wall = 8200
             restarted.restore(True)
             self.assertFalse(restarted.active())
 
@@ -132,8 +132,8 @@ class FastUpdateTests(unittest.TestCase):
             state = os.path.join(directory, "state.json")
             ticks = FakeTicks()
             mode = FastUpdate(ticks, request, state)
-            self.assertTrue(mode.set_remote(29800, 28800))
-            ticks.wall = 29800
+            self.assertTrue(mode.set_remote(8200, 7200))
+            ticks.wall = 8200
             restarted = FastUpdate(ticks, request, state)
             restarted.restore(False)
             self.assertFalse(restarted.active())
