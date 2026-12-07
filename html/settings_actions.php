@@ -3,15 +3,15 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/db.php';
 
-function validate_slider_submission(array $values, array $settingsFields, array $sliderFields): array {
+function validate_autosave_submission(array $values, array $settingsFields, array $autosaveFields): array {
     $errors = [];
     $validated = [];
     if (!$values) {
-        return ['values' => [], 'errors' => ['Settings' => 'No slider settings were submitted.']];
+        return ['values' => [], 'errors' => ['Settings' => 'No settings were submitted.']];
     }
     foreach ($values as $key => $raw) {
-        if (!is_string($key) || !in_array($key, $sliderFields, true) || !is_scalar($raw)) {
-            $errors['Settings'] = 'Invalid slider setting.';
+        if (!is_string($key) || !in_array($key, $autosaveFields, true) || !is_scalar($raw)) {
+            $errors['Settings'] = 'Invalid setting.';
             continue;
         }
         $field = $settingsFields[$key];
@@ -24,14 +24,14 @@ function validate_slider_submission(array $values, array $settingsFields, array 
     return ['values' => $validated, 'errors' => $errors];
 }
 
-function persist_slider_settings(PDO $pdo, int $lanternId, array $values, array $sliderFields): void {
-    if (!$values) throw new InvalidArgumentException('No slider settings were submitted.');
+function persist_autosaved_settings(PDO $pdo, int $lanternId, array $values, array $autosaveFields): void {
+    if (!$values) throw new InvalidArgumentException('No settings were submitted.');
     $assignments = [];
     $comparisons = [];
     $parameters = ['id' => $lanternId];
     foreach ($values as $key => $value) {
-        if (!in_array($key, $sliderFields, true) || !is_numeric($value)) {
-            throw new InvalidArgumentException('Invalid slider setting.');
+        if (!in_array($key, $autosaveFields, true) || !is_numeric($value)) {
+            throw new InvalidArgumentException('Invalid setting.');
         }
         $assignments[] = "$key = :value_$key";
         $comparisons[] = "$key <> :compare_$key";

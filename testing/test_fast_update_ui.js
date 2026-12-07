@@ -41,7 +41,7 @@ const context = {
     FormData: FormDataStub,
     fetch: async (url, options) => {
         requests.push({url, options});
-        return {ok: true, json: async () => ({fast_update_until: 8200, now: 1000, message: 'Fast update requested.'})};
+        return {ok: true, json: async () => ({fast_update_until: 8200, now: 1000})};
     },
     setInterval: () => {},
     console,
@@ -61,7 +61,7 @@ vm.runInNewContext(script, context);
     assert.equal(requests.length, 1);
     assert.equal(requests[0].options.body.values.enabled, '1');
     assert.equal(requests[0].options.body.values.ajax, '1');
-    assert.equal(message.textContent, 'Fast update requested.');
+    assert.equal(message.textContent, '');
     assert.equal(toggle.checked, true);
 
     confirmResult = false;

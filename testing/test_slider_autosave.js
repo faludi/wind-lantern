@@ -5,6 +5,9 @@ const vm = require('node:vm');
 
 const page = fs.readFileSync(path.join(__dirname, '../html/index.php'), 'utf8');
 const script = page.match(/<script>\s*([\s\S]*?)\s*<\/script>/)[1];
+assert.doesNotMatch(page, /Slider changes save automatically\. Use Update Settings for other changes\./);
+assert.match(page, /<textarea id="address" name="address">[\s\S]*?<\/textarea>\s*<div class="btn-row">\s*<button class="btn btn-update" type="submit">Update Address<\/button>/);
+assert.match(page, /<div class="btn-row">\s*<div class="field-hint address-default-note">Default settings =<span class="default-range-marker default-range-marker-inline" aria-hidden="true"><\/span><\/div>[\s\S]*?<button class="btn btn-default-settings" type="button" data-reset-defaults>\s*Use Default Settings\s*<\/button>\s*<\/div>/);
 const listeners = new Map();
 function listen(target, event, handler) {
     const key = `${target}:${event}`;
@@ -22,6 +25,8 @@ function field(name, value, type = 'number') {
     };
 }
 const brightness = field('lantern_brightness', '100');
+const nightStart = field('night_start', '22', 'select-one');
+const nightEnd = field('night_end', '8', 'select-one');
 const slider = {
     dataset: {sliderFor: 'lantern_brightness'}, value: '100',
     addEventListener(event, handler) { listen('slider', event, handler); },
@@ -40,7 +45,11 @@ const submit = {disabled: false};
 const csrf = {value: 'token'};
 const lantern = {value: '3'};
 const form = {
-    querySelectorAll: (selector) => selector === '[data-slider-for]' ? [slider] : [submit, retry],
+    querySelectorAll: (selector) => ({
+        '[data-slider-for]': [slider],
+        '[data-autosave-setting]': [nightStart, nightEnd],
+        '.btn-row button': [submit, retry],
+    }[selector] || []),
     querySelector: (selector) => ({
         '[name="lantern_id"]': lantern, '[name="csrf_token"]': csrf,
         '[name="color_temperature"]': color, '[name="flicker_intensity"]': flicker,
@@ -100,6 +109,7 @@ async function runTimer() {
     assert.equal(submit.disabled, true);
     await runTimer();
     assert.equal(requests.length, 1);
+    assert.equal(requests[0].options.body.values.action, 'autosave_settings');
     assert.equal(requests[0].options.body.values['values[lantern_brightness]'], '70');
     assert.equal(requests[0].options.body.values.csrf_token, 'token');
     assert.equal(requests[0].options.body.values['values[address]'], undefined);
@@ -118,7 +128,7 @@ async function runTimer() {
     brightness.valid = false;
     fire('lantern_brightness', 'input');
     assert.equal(timer, null);
-    assert.equal(saveStatus.textContent, 'Enter a valid slider value.');
+    assert.equal(saveStatus.textContent, 'Enter a valid setting value.');
     assert.equal(saveIndicator.hidden, true);
 
     responseHandler = async () => ({ok: false, status: 422, json: async () => ({error: 'Invalid value.'})});
@@ -134,7 +144,7 @@ async function runTimer() {
     assert.equal(saveIndicator.hidden, false);
     await runTimer();
     assert.equal(requests[3].options.body.values['values[color_temperature]'], '4');
-    assert.equal(saveStatus.textContent, 'Enter a valid slider value.');
+    assert.equal(saveStatus.textContent, 'Enter a valid setting value.');
 
     let finishRequest;
     responseHandler = () => new Promise((resolve) => { finishRequest = resolve; });
@@ -162,5 +172,15 @@ async function runTimer() {
     assert.equal(requests[5].options.body.values['values[lantern_brightness]'], '40');
     assert.equal(submit.disabled, false);
     assert.equal(saveIndicator.hidden, true);
-    console.log('slider autosave UI tests passed');
+
+    nightStart.value = '21';
+    fire('night_start', 'change');
+    nightEnd.value = '7';
+    fire('night_end', 'change');
+    assert.equal(timer.delay, 700);
+    assert.equal(requests.length, 6);
+    await runTimer();
+    assert.equal(requests[6].options.body.values['values[night_start]'], '21');
+    assert.equal(requests[6].options.body.values['values[night_end]'], '7');
+    console.log('settings autosave UI tests passed');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

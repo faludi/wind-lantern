@@ -24,8 +24,9 @@ $fieldErrors = [];
 $settingsFields = lantern_settings_schema();
 
 $sliderFields = ['lantern_brightness', 'night_brightness', 'settings_update_interval', 'color_temperature', 'flicker_intensity'];
+$autosaveFields = array_merge($sliderFields, ['night_start', 'night_end']);
 
-if (($_POST['action'] ?? '') === 'autosave_sliders' && empty($_SESSION['user_id'])) {
+if (($_POST['action'] ?? '') === 'autosave_settings' && empty($_SESSION['user_id'])) {
     http_response_code(401);
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode(['error' => 'Your session has expired. Please sign in again.']);
@@ -118,22 +119,22 @@ try {
                 }
             } elseif (!$lantern || (int)($_POST['lantern_id'] ?? 0) !== (int)$lantern['id']) {
                 $errors[] = 'Lantern not found.';
-                if (($_POST['action'] ?? '') === 'autosave_sliders') {
+                if (($_POST['action'] ?? '') === 'autosave_settings') {
                     http_response_code(404);
                     header('Content-Type: application/json; charset=utf-8');
                     echo json_encode(['error' => 'Lantern not found.']);
                     exit;
                 }
-            } elseif (($_POST['action'] ?? '') === 'autosave_sliders') {
+            } elseif (($_POST['action'] ?? '') === 'autosave_settings') {
                 header('Content-Type: application/json; charset=utf-8');
                 header('Cache-Control: no-store, max-age=0');
                 $values = $_POST['values'] ?? null;
                 if (!is_array($values)) {
                     http_response_code(400);
-                    echo json_encode(['error' => 'Invalid slider settings.']);
+                    echo json_encode(['error' => 'Invalid settings.']);
                     exit;
                 }
-                $validation = validate_slider_submission($values, $settingsFields, $sliderFields);
+                $validation = validate_autosave_submission($values, $settingsFields, $autosaveFields);
                 if ($validation['errors']) {
                     http_response_code(422);
                     echo json_encode(['error' => implode(' ', $validation['errors'])]);
@@ -145,7 +146,7 @@ try {
                         $changes[] = "{$settingsFields[$key]['label']}: {$lantern[$key]} -> $value";
                     }
                 }
-                persist_slider_settings($pdo, (int)$lantern['id'], $validation['values'], $sliderFields);
+                persist_autosaved_settings($pdo, (int)$lantern['id'], $validation['values'], $autosaveFields);
                 $statement = $pdo->prepare('SELECT settings_revision, reported_revision, reported_status, last_checkin, last_poll_seconds, settings_update_interval, fast_update_until FROM lanterns WHERE id = :id');
                 $statement->execute(['id' => $lantern['id']]);
                 $updated = $statement->fetch();
@@ -169,11 +170,10 @@ try {
                 $statement = $pdo->prepare('UPDATE lanterns SET fast_update_until = :expires WHERE id = :id');
                 $statement->execute(['expires' => $expires, 'id' => $lantern['id']]);
                 $lantern['fast_update_until'] = $expires;
-                $successMessage = $enabled ? 'Fast update requested.' : 'Fast update disabled.';
                 if (($_POST['ajax'] ?? '') === '1') {
                     header('Content-Type: application/json; charset=utf-8');
                     header('Cache-Control: no-store, max-age=0');
-                    echo json_encode(['fast_update_until' => $expires, 'now' => time(), 'message' => $successMessage]);
+                    echo json_encode(['fast_update_until' => $expires, 'now' => time()]);
                     exit;
                 }
             } else {
@@ -210,8 +210,8 @@ try {
     if (($_POST['ajax'] ?? '') === '1') {
         http_response_code(500);
         header('Content-Type: application/json; charset=utf-8');
-        echo json_encode(['error' => ($_POST['action'] ?? '') === 'autosave_sliders'
-            ? 'Unable to save slider settings. Please try again.'
+        echo json_encode(['error' => ($_POST['action'] ?? '') === 'autosave_settings'
+            ? 'Unable to save settings. Please try again.'
             : 'Unable to update fast mode.']);
         exit;
     }
@@ -523,8 +523,12 @@ body {
     margin: 2px 0 6px;
 }
 .settings-form .address-default-note {
-    margin: 16px 0 6px;
-    font-size: 0.9rem;
+    margin: 0 auto 0 0;
+    color: #857664;
+    font-size: 0.76rem;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
     text-align: left;
 }
 .settings-form .field-error {
@@ -1048,8 +1052,6 @@ body {
                     <div class="section-caption">
                         Wind Lanterns update their settings at regular intervals.
                     </div>
-                    <div class="field-hint">Slider changes save automatically. Use Update Settings for other changes.</div>
-
                     <?php if ($lantern): ?>
                     <form method="post" id="fast-update-form" class="fast-update-form"
                         data-fast-until="<?= (int)$lantern['fast_update_until'] ?>"
@@ -1080,6 +1082,7 @@ body {
                                             <select
                                                 id="<?= htmlspecialchars($hourKey) ?>"
                                                 name="<?= htmlspecialchars($hourKey) ?>"
+                                                data-autosave-setting
                                                 data-default="<?= htmlspecialchars((string)$settingsFields[$hourKey]['default'], ENT_QUOTES, 'UTF-8') ?>">
                                                 <?php for ($hour = 0; $hour <= 23; $hour++): ?>
                                                     <option value="<?= $hour ?>" <?= (int)$data[$hourKey] === $hour ? 'selected' : '' ?>><?= sprintf('%02d:00', $hour) ?></option>
@@ -1099,7 +1102,9 @@ body {
                             <?php endif; ?>
                             <?php if ($key === 'address'): ?>
                                 <textarea id="address" name="address"><?= htmlspecialchars((string)$data['address']) ?></textarea>
-                                <div class="field-hint address-default-note">Default settings =<span class="default-range-marker default-range-marker-inline" aria-hidden="true"></span></div>
+                                <div class="btn-row">
+                                    <button class="btn btn-update" type="submit">Update Address</button>
+                                </div>
                             <?php elseif ($field['type'] === 'url'): ?>
                                 <input
                                     id="<?= htmlspecialchars($key) ?>"
@@ -1224,14 +1229,12 @@ body {
                         <?php endforeach; ?>
 
                         <div class="btn-row">
-                            <button class="btn btn-update" type="submit">
-                                UPDATE SETTINGS
-                            </button>
+                            <div class="field-hint address-default-note">Default settings =<span class="default-range-marker default-range-marker-inline" aria-hidden="true"></span></div>
+                            <span id="slider-save-status" role="status" aria-live="polite"></span>
+                            <button type="button" id="slider-save-retry" hidden>Retry saving settings</button>
                             <button class="btn btn-default-settings" type="button" data-reset-defaults>
                                 Use Default Settings
                             </button>
-                            <span id="slider-save-status" role="status" aria-live="polite"></span>
-                            <button type="button" id="slider-save-retry" hidden>Retry saving sliders</button>
                         </div>
                     </form>
                 </section>
@@ -1323,7 +1326,7 @@ body {
     </div>
 </div>
 <div class="tatami-stripes"></div>
-<div id="slider-save-indicator" class="slider-save-indicator" role="status" aria-label="Saving slider settings" hidden>
+<div id="slider-save-indicator" class="slider-save-indicator" role="status" aria-label="Saving settings" hidden>
     <svg viewBox="0 0 64 64" aria-hidden="true">
         <g fill="currentColor">
             <rect x="29" y="2" width="6" height="14" rx="3" opacity="1"/>
@@ -1373,7 +1376,6 @@ if (fastForm && fastSwitch) {
             fastForm.dataset.fastUntil = result.fast_update_until;
             fastForm.dataset.serverNow = result.now;
             fastForm.dataset.clockReading = performance.now();
-            messageNode.textContent = result.message;
         } catch (error) {
             fastSwitch.checked = !enabled;
             messageNode.textContent = 'Could not update fast mode. Please try again.';
@@ -1470,7 +1472,7 @@ if (settingsForm && sliderSaveStatus && sliderSaveRetry && sliderSaveIndicator) 
     const scheduleSave = () => {
         clearTimeout(timer);
         sliderSaveRetry.hidden = true;
-        sliderSaveStatus.textContent = invalidFields.size ? 'Enter a valid slider value.' : '';
+        sliderSaveStatus.textContent = invalidFields.size ? 'Enter a valid setting value.' : '';
         setBusy(true);
         timer = setTimeout(savePending, SLIDER_SAVE_DEBOUNCE_MS);
     };
@@ -1482,7 +1484,7 @@ if (settingsForm && sliderSaveStatus && sliderSaveRetry && sliderSaveIndicator) 
         pending.clear();
         saving = true;
         const data = new FormData();
-        data.set('action', 'autosave_sliders');
+        data.set('action', 'autosave_settings');
         data.set('ajax', '1');
         data.set('lantern_id', settingsForm.querySelector('[name="lantern_id"]').value);
         data.set('csrf_token', settingsForm.querySelector('[name="csrf_token"]').value);
@@ -1497,16 +1499,16 @@ if (settingsForm && sliderSaveStatus && sliderSaveRetry && sliderSaveIndicator) 
             latestSavedRevision = Math.max(latestSavedRevision, result.settings_revision);
             if (settingsStatus) settingsStatus.textContent = result.status;
             if (!pending.size) sliderSaveStatus.textContent = invalidFields.size
-                ? 'Enter a valid slider value.' : '';
+                ? 'Enter a valid setting value.' : '';
         } catch (error) {
             values.forEach((value, key) => {
                 if (!pending.has(key)) pending.set(key, value);
             });
-            sliderSaveStatus.textContent = `Slider save failed: ${error.message}`;
+            sliderSaveStatus.textContent = `Settings save failed: ${error.message}`;
             sliderSaveRetry.hidden = false;
             clearTimeout(timer);
             timer = null;
-            console.error('Unable to save slider settings:', error);
+            console.error('Unable to save settings:', error);
         } finally {
             saving = false;
             if (pending.size && sliderSaveRetry.hidden && timer === null) {
@@ -1517,11 +1519,11 @@ if (settingsForm && sliderSaveStatus && sliderSaveRetry && sliderSaveIndicator) 
         }
     }
 
-    const queueSlider = (key, field) => {
+    const queueSetting = (key, field) => {
         if (field.type === 'number' && (!field.value || !field.checkValidity())) {
             invalidFields.add(key);
             pending.delete(key);
-            sliderSaveStatus.textContent = 'Enter a valid slider value.';
+            sliderSaveStatus.textContent = 'Enter a valid setting value.';
             if (!pending.size && !saving) {
                 clearTimeout(timer);
                 timer = null;
@@ -1537,16 +1539,19 @@ if (settingsForm && sliderSaveStatus && sliderSaveRetry && sliderSaveIndicator) 
     settingsForm.querySelectorAll('[data-slider-for]').forEach((slider) => {
         const field = document.getElementById(slider.dataset.sliderFor);
         if (!field) return;
-        slider.addEventListener('input', () => queueSlider(field.name, field));
-        field.addEventListener('input', () => queueSlider(field.name, field));
+        slider.addEventListener('input', () => queueSetting(field.name, field));
+        field.addEventListener('input', () => queueSetting(field.name, field));
     });
     const colorSlider = settingsForm.querySelector('[name="color_temperature"]');
-    if (colorSlider) colorSlider.addEventListener('input', () => queueSlider(colorSlider.name, colorSlider));
+    if (colorSlider) colorSlider.addEventListener('input', () => queueSetting(colorSlider.name, colorSlider));
     const flickerSlider = settingsForm.querySelector('[data-flicker-slider]');
     const flickerField = settingsForm.querySelector('[name="flicker_intensity"]');
     if (flickerSlider && flickerField) {
-        flickerSlider.addEventListener('input', () => queueSlider(flickerField.name, flickerField));
+        flickerSlider.addEventListener('input', () => queueSetting(flickerField.name, flickerField));
     }
+    settingsForm.querySelectorAll('[data-autosave-setting]').forEach((field) => {
+        field.addEventListener('change', () => queueSetting(field.name, field));
+    });
     sliderSaveRetry.addEventListener('click', scheduleSave);
     settingsForm.addEventListener('submit', (event) => {
         if (saving || timer !== null) {

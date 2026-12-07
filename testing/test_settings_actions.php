@@ -79,24 +79,33 @@ $unchanged = persist_lantern_settings($pdo, $persisted['lantern'], $admin['addre
 assert_same([], $unchanged['changes'], 'Unchanged-field summary');
 assert_same(2, $unchanged['lantern']['settings_revision'], 'Unchanged settings retain revision');
 
-$sliders = ['lantern_brightness', 'night_brightness', 'settings_update_interval', 'color_temperature', 'flicker_intensity'];
-$partial = validate_slider_submission(['lantern_brightness' => '42', 'flicker_intensity' => '2.5'], $fields, $sliders);
-assert_same([], $partial['errors'], 'Valid partial sliders');
-persist_slider_settings($pdo, 1, $partial['values'], $sliders);
+$autosaveFields = ['lantern_brightness', 'night_brightness', 'settings_update_interval', 'color_temperature', 'flicker_intensity', 'night_start', 'night_end'];
+$partial = validate_autosave_submission([
+    'lantern_brightness' => '42',
+    'flicker_intensity' => '2.5',
+    'night_start' => '20',
+    'night_end' => '9',
+], $fields, $autosaveFields);
+assert_same([], $partial['errors'], 'Valid partial settings');
+persist_autosaved_settings($pdo, 1, $partial['values'], $autosaveFields);
 $afterSlider = $pdo->query('SELECT * FROM lanterns WHERE id = 1')->fetch(PDO::FETCH_ASSOC);
-assert_same(42, (int)$afterSlider['lantern_brightness'], 'Slider value saved');
+assert_same(42, (int)$afterSlider['lantern_brightness'], 'Brightness value saved');
 assert_same(2.5, (float)$afterSlider['flicker_intensity'], 'Flicker value saved');
+assert_same(20, (int)$afterSlider['night_start'], 'Night start saved');
+assert_same(9, (int)$afterSlider['night_end'], 'Night end saved');
 assert_same($admin['address'], $afterSlider['address'], 'Partial save preserves address');
 assert_same('https://example.test/new.php', $afterSlider['settings_endpoint'], 'Partial save preserves endpoint');
 assert_same(3, (int)$afterSlider['settings_revision'], 'Partial save increments revision');
-persist_slider_settings($pdo, 1, $partial['values'], $sliders);
+persist_autosaved_settings($pdo, 1, $partial['values'], $autosaveFields);
 assert_same(3, (int)$pdo->query('SELECT settings_revision FROM lanterns WHERE id = 1')->fetchColumn(), 'Unchanged partial save retains revision');
-assert_same([], validate_slider_submission(['settings_update_interval' => '5'], $fields, $sliders)['errors'], 'Minimum UI interval accepted');
-assert_same([], validate_slider_submission(['settings_update_interval' => '180'], $fields, $sliders)['errors'], 'Maximum UI interval accepted');
-assert_same(true, (bool)validate_slider_submission(['settings_update_interval' => '181'], $fields, $sliders)['errors'], 'Invalid UI interval rejected');
-assert_same(true, (bool)validate_slider_submission(['settings_endpoint' => 'https://other.test'], $fields, $sliders)['errors'], 'Sensitive field cannot be autosaved');
-assert_same(true, (bool)validate_slider_submission(['lantern_brightness' => ['42']], $fields, $sliders)['errors'], 'Array slider value rejected');
-assert_same(true, (bool)validate_slider_submission([], $fields, $sliders)['errors'], 'Empty slider update rejected');
+assert_same([], validate_autosave_submission(['settings_update_interval' => '5'], $fields, $autosaveFields)['errors'], 'Minimum UI interval accepted');
+assert_same([], validate_autosave_submission(['settings_update_interval' => '180'], $fields, $autosaveFields)['errors'], 'Maximum UI interval accepted');
+assert_same(true, (bool)validate_autosave_submission(['settings_update_interval' => '181'], $fields, $autosaveFields)['errors'], 'Invalid UI interval rejected');
+assert_same([], validate_autosave_submission(['night_start' => '23'], $fields, $autosaveFields)['errors'], 'Night start range accepted');
+assert_same(true, (bool)validate_autosave_submission(['night_start' => '24'], $fields, $autosaveFields)['errors'], 'Invalid night start rejected');
+assert_same(true, (bool)validate_autosave_submission(['settings_endpoint' => 'https://other.test'], $fields, $autosaveFields)['errors'], 'Sensitive field cannot be autosaved');
+assert_same(true, (bool)validate_autosave_submission(['lantern_brightness' => ['42']], $fields, $autosaveFields)['errors'], 'Array setting value rejected');
+assert_same(true, (bool)validate_autosave_submission([], $fields, $autosaveFields)['errors'], 'Empty settings update rejected');
 
 $nonAdmin = validate_lantern_settings_submission($post, $fields, $lantern, false);
 assert_same($lantern['settings_endpoint'], $nonAdmin['setting_values']['settings_endpoint'], 'Non-admin endpoint protection');
