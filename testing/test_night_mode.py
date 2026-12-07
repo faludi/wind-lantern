@@ -258,10 +258,11 @@ class NightModeStartupTests(unittest.TestCase):
                     def refresh_local_offset(self):
                         refreshes.append(ticks.now)
 
-                async def wait(milliseconds):
+                async def wait(milliseconds, button_held):
                     if ticks.now >= expected[-1]:
                         raise EndTest()
                     ticks.now += milliseconds
+                    return button_held, False
 
                 namespace = {
                     "wdt": Watchdog(), "lantern_clock": Clock(),
@@ -273,6 +274,8 @@ class NightModeStartupTests(unittest.TestCase):
                     "clear_reboot_backoff": lambda: None, "wait_with_watchdog": wait,
                     "fetch_settings": lambda url: settings_updates.append(ticks.now),
                     "get_settings_url": lambda: "settings", "print": lambda *args: None,
+                    "fast_update": type("Fast", (), {"request_id": None, "active": lambda self: False, "restore": lambda self, synced: None})(),
+                    "FAST_UPDATE_INTERVAL_MS": 5000,
                 }
                 exec(compile(ast.Module(body=functions, type_ignores=[]), str(main_path), "exec"), namespace)
                 with self.assertRaises(EndTest):
@@ -365,7 +368,7 @@ class NightModeStartupTests(unittest.TestCase):
         class EndTest(Exception):
             pass
 
-        async def stop(_):
+        async def stop(_, button_held):
             raise EndTest()
 
         class Watchdog:
@@ -386,6 +389,7 @@ class NightModeStartupTests(unittest.TestCase):
             "PERIODIC_UPDATE_INTERVAL_MS": 900000, "TIME_SYNC_INTERVAL_MS": 43200000,
             "initial_time_sync_complete": False, "fetch_and_display_weather_data": lambda: None,
             "clear_reboot_backoff": lambda: None, "wait_with_watchdog": stop,
+            "fast_update": type("Fast", (), {"restore": lambda self, synced: None})(),
         }
         exec(compile(ast.Module(body=[main_node], type_ignores=[]), str(main_path), "exec"), namespace)
         with self.assertRaises(EndTest):
@@ -414,6 +418,7 @@ class UpdateSettingsLocationTests(unittest.TestCase):
             def set_location(self, address):
                 self.location_requests.append(address)
                 self.location = {"latitude": 12.5, "longitude": -45.5}
+                return True
 
         client = Client(location)
         runtime_settings = LanternSettings(dict(DEFAULT_SETTINGS, address=initial_address))
@@ -426,6 +431,9 @@ class UpdateSettingsLocationTests(unittest.TestCase):
             "fetch_and_display_weather_data": lambda: None,
             "save_settings": lambda settings: None,
             "get_current_settings": runtime_settings.snapshot,
+            "settings_persisted": lambda settings: True,
+            "fast_update": type("Fast", (), {"request_id": None})(),
+            "last_reported_revision": None,
             "update_firmware": lambda: None,
             "print": lambda *args: None,
         }
@@ -454,6 +462,50 @@ class UpdateSettingsLocationTests(unittest.TestCase):
                 self.assertEqual(client.location_requests, [remote_address])
                 self.assertEqual(runtime_settings["latitude"], 12.5)
                 self.assertEqual(runtime_settings["longitude"], -45.5)
+
+    def test_failed_location_is_reported_and_retried(self):
+        main_path = Path(__file__).resolve().parents[1] / "main.py"
+        module = ast.parse(main_path.read_text())
+        function = next(node for node in module.body if isinstance(node, ast.AsyncFunctionDef)
+                        and node.name == "update_settings")
+        runtime = LanternSettings(dict(DEFAULT_SETTINGS, address="Old"))
+        reports = []
+
+        class Client:
+            succeeds = False
+
+            def get_location(self):
+                return {"latitude": 1, "longitude": 2}
+
+            def set_location(self, address):
+                return self.succeeds
+
+        client = Client()
+        namespace = {
+            "last_reported_revision": None,
+            "fast_update": type("Fast", (), {"request_id": None})(),
+            "fetch_settings": lambda url: {"address": "New", "settings_revision": 4},
+            "get_settings_url": lambda: "settings",
+            "runtime_settings": runtime,
+            "apply_settings": lambda values: runtime.apply(values),
+            "nature_client": client,
+            "fetch_and_display_weather_data": lambda: None,
+            "save_settings": lambda settings: None,
+            "settings_persisted": lambda settings: True,
+            "get_current_settings": runtime.snapshot,
+            "post_checkin_action": lambda payload, url: reports.append(payload) or True,
+            "print": lambda *args: None,
+        }
+        exec(compile(ast.Module(body=[function], type_ignores=[]), str(main_path), "exec"), namespace)
+        asyncio.run(namespace["update_settings"]())
+        self.assertEqual(runtime["address"], "Old")
+        self.assertEqual(reports[-1]["status"], "failed")
+        client.succeeds = True
+        asyncio.run(namespace["update_settings"]())
+        self.assertEqual(runtime["address"], "New")
+        self.assertEqual(reports[-1]["status"], "applied")
+        asyncio.run(namespace["update_settings"]())
+        self.assertEqual(len(reports), 2)
 
 
 if __name__ == "__main__":

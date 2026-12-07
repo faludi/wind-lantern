@@ -5,6 +5,10 @@
 secrets.py
 night_mode.json
 night_mode.json.tmp
+fast_update_request.json
+fast_update_request.json.tmp
+fast_update_state.json
+fast_update_state.json.tmp
 __pycache__/
 *.pyc
 wind_lantern_db_config.php
@@ -13,4 +17,5 @@ testing/*
 !testing/setup.md
 !testing/test_*.py
 !testing/test_*.php
+!testing/test_*.js
 !testing/lantern_test.py

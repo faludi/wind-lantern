@@ -12,6 +12,7 @@ A Wi-Fi-connected lantern whose LED flicker responds to local wind conditions. T
 - `clock_service.py` coordinates NTP synchronization and the cached lantern-local timezone offset used by night mode.
 - `night_mode.py` persists the last day/night mode across reboots.
 - `runtime_schedule.py` tracks settings, periodic-work, and time-sync deadlines using MicroPython tick semantics.
+- `fast_update.py` tracks fast polling and persists a pending local activation across reboots.
 - `wind_manager.py` contains the wind/gust simulation shared by firmware and the hardware simulator.
 - `lantern_hardware.py` owns the LED pin mapping, PWM setup, and Wi-Fi setup-button input.
 - `lantern_config.py` defines firmware defaults and normalizes settings from local configuration and the server.
@@ -33,6 +34,16 @@ The settings flow is:
 
 If the server cannot be reached, the device continues using its local settings. The firmware also refreshes weather data periodically and uses the configured address to resolve its location and timezone.
 
+During normal operation, press the setup button once to request fast update mode. The lantern immediately contacts the server, then checks settings every five seconds for eight hours. If the server is unreachable, the request is saved and retried; the eight hours begin when the server accepts it. A press while fast mode is active does not extend or disable it. Holding the button during startup still opens Wi-Fi setup.
+
+The active expiry is saved locally as well as on the server, so fast polling resumes after a reboot even if the server is temporarily unreachable. If neither time synchronization nor a retained clock is available after a reboot, the lantern uses the last known remaining duration until it can synchronize; its local timeout may then run late. The server still expires the mode at the original time.
+
+The dashboard switch can also enable or disable fast mode. Remote activation expires eight hours after it is switched on, even if the lantern has not yet checked in. The displayed start time is an estimate based on the last check-in, and an offline lantern may not enter fast mode before it expires. Disable takes effect on the next check-in. Change `FAST_UPDATE_INTERVAL_MS` in `fast_update.py` and `FAST_UPDATE_DURATION_SECONDS` in `html/fast_update.php` to adjust the polling interval and duration.
+
+The dashboard shows **Waiting for Lantern**, **Applied**, **Failed**, or **Offline** for the latest saved settings. Applied means the lantern reported that it applied and saved that revision; brightness can still take 15 seconds to fade. Offline is estimated from the last check-in and polling interval, with a 60-second allowance. The status does not confirm that a physical light or weather service is working. Devices running older firmware cannot acknowledge revisions.
+
+The check-in protocol continues to identify devices by MAC address only: someone who knows a MAC address can impersonate a lantern, activate fast mode, or forge an acknowledgment. Use the service only where that risk is acceptable.
+
 The last known day/night mode is saved on the device when it changes. After a reboot, the lantern uses that mode and its locally saved brightness until time synchronization succeeds; it then fades to the mode for the current schedule. On a first boot without saved mode, it starts in day mode. Wi-Fi setup status colors remain visible regardless of the saved mode.
 Night mode increases wind-driven flicker intensity by 20%; adjust `NIGHT_FLICKER_MULTIPLIER` in `main.py` to change this.
 The local timezone offset used for night mode is refreshed at startup and after each successful periodic NTP sync, normally every 12 hours. Failed NTP syncs are retried after 15 minutes.
@@ -46,12 +57,14 @@ The local timezone offset used for night mode is refreshed at startup and after 
 
 ## Development Checks
 
-The host test suite requires Python 3 and PHP CLI for cross-layer settings checks:
+The host test suite requires Python 3 and PHP CLI for cross-layer settings checks. The dashboard switch test also requires Node.js:
 
 ```sh
 python3 -m unittest discover -s testing -v
 php testing/test_settings_actions.php
+php testing/test_fast_update.php
 php testing/test_admin_actions.php
+node testing/test_fast_update_ui.js
 ```
 
 The hardware simulator in `testing/lantern_test.py` requires a MicroPython environment and the lantern hardware connected. The host test suite does not require a Pico.

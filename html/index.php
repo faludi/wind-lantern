@@ -4,6 +4,7 @@ require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/settings_schema.php';
 require_once __DIR__ . '/settings_actions.php';
 require_once __DIR__ . '/wind_data.php';
+require_once __DIR__ . '/fast_update.php';
 
 session_set_cookie_params([
     'httponly' => true,
@@ -29,7 +30,7 @@ foreach ($settingsFields as $key => $field) {
     $data[$key] = $field['default'];
 }
 
-$settingsColumns = 'id, mac_address, address, settings_endpoint, settings_update_interval, lantern_brightness, night_brightness, night_start, night_end, color_temperature, flicker_intensity, last_checkin, firmware_version';
+$settingsColumns = 'id, mac_address, address, settings_endpoint, settings_update_interval, lantern_brightness, night_brightness, night_start, night_end, color_temperature, flicker_intensity, last_checkin, firmware_version, fast_update_until, settings_revision, reported_revision, reported_status, last_poll_seconds';
 
 try {
     $pdo = db();
@@ -110,6 +111,19 @@ try {
                 }
             } elseif (!$lantern || (int)($_POST['lantern_id'] ?? 0) !== (int)$lantern['id']) {
                 $errors[] = 'Lantern not found.';
+            } elseif (($_POST['action'] ?? '') === 'fast_update') {
+                $enabled = ($_POST['enabled'] ?? '') === '1';
+                $expires = $enabled ? time() + FAST_UPDATE_DURATION_SECONDS : 0;
+                $statement = $pdo->prepare('UPDATE lanterns SET fast_update_until = :expires WHERE id = :id');
+                $statement->execute(['expires' => $expires, 'id' => $lantern['id']]);
+                $lantern['fast_update_until'] = $expires;
+                $successMessage = $enabled ? 'Fast update requested.' : 'Fast update disabled.';
+                if (($_POST['ajax'] ?? '') === '1') {
+                    header('Content-Type: application/json; charset=utf-8');
+                    header('Cache-Control: no-store, max-age=0');
+                    echo json_encode(['fast_update_until' => $expires, 'now' => time(), 'message' => $successMessage]);
+                    exit;
+                }
             } else {
                 $validation = validate_lantern_settings_submission(
                     $_POST,
@@ -141,12 +155,18 @@ try {
         }
     }
 } catch (Throwable $error) {
+    if (($_POST['ajax'] ?? '') === '1') {
+        http_response_code(500);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['error' => 'Unable to update fast mode.']);
+        exit;
+    }
     $errors[] = 'The database is unavailable. Please try again later.';
 }
 
 $csrf_token = csrf_token();
 
-if ($lantern && ($_SERVER['REQUEST_METHOD'] !== 'POST' || ($_POST['action'] ?? '') === 'change_password')) {
+if ($lantern && ($_SERVER['REQUEST_METHOD'] !== 'POST' || in_array(($_POST['action'] ?? ''), ['change_password', 'fast_update'], true))) {
     foreach ($settingsFields as $key => $field) {
         $data[$key] = $lantern[$key];
     }
@@ -642,7 +662,8 @@ body {
         0 1px 0 rgba(255,255,255,0.7) inset;
 }
 .btn-default-settings {
-    margin-left: 12px;
+    display: block;
+    margin-left: 0;
     padding: 5px 0;
     border: 0;
     border-radius: 0;
@@ -935,6 +956,26 @@ body {
                         Wind Lanterns update their settings at regular intervals.
                     </div>
 
+                    <?php if ($lantern): ?>
+                    <form method="post" class="fast-update-form"
+                        data-fast-until="<?= (int)$lantern['fast_update_until'] ?>"
+                        data-last-checkin="<?= $lantern['last_checkin'] ? (int)strtotime((string)$lantern['last_checkin']) : 0 ?>"
+                        data-interval="<?= (int)($lantern['last_poll_seconds'] ?: (int)$lantern['settings_update_interval'] * 60) ?>"
+                        data-server-now="<?= time() ?>"
+                        data-duration="<?= FAST_UPDATE_DURATION_SECONDS ?>">
+                        <input type="hidden" name="action" value="fast_update">
+                        <input type="hidden" name="lantern_id" value="<?= (int)$lantern['id'] ?>">
+                        <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf_token) ?>">
+                        <input type="hidden" name="enabled" value="<?= fast_update_active($lantern, time()) ? '0' : '1' ?>">
+                        <label for="fast-update-switch">
+                            <input type="checkbox" id="fast-update-switch" role="switch" <?= fast_update_active($lantern, time()) ? 'checked' : '' ?>>
+                            Fast update mode
+                        </label>
+                        <div class="field-hint">Request frequent checks for a limited time; the lantern switches modes at its next check-in.</div>
+                        <div id="fast-update-message" role="status" aria-live="polite"></div>
+                    </form>
+                    <?php endif; ?>
+
                     <form method="post" class="settings-form"<?php if ($currentUser['is_admin']): ?> data-original-settings-endpoint="<?= htmlspecialchars((string)$data['settings_endpoint'], ENT_QUOTES, 'UTF-8') ?>"<?php endif; ?>>
                         <input type="hidden" name="lantern_id" value="<?= $lantern ? (int)$lantern['id'] : 0 ?>">
                         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf_token) ?>">
@@ -1085,12 +1126,15 @@ body {
                         <?php endforeach; ?>
 
                         <div class="btn-row">
-                            <button class="btn btn-update" type="submit">
-                                UPDATE SETTINGS
-                            </button>
                             <button class="btn btn-default-settings" type="button" data-reset-defaults>
                                 Use Default Settings
                             </button>
+                            <button class="btn btn-update" type="submit">
+                                UPDATE SETTINGS
+                            </button>
+                            <?php if ($lantern): ?>
+                            <span id="settings-status" role="status" aria-live="polite"><?= htmlspecialchars(lantern_update_status($lantern, time())) ?></span>
+                            <?php endif; ?>
                         </div>
                     </form>
                 </section>
@@ -1182,6 +1226,71 @@ body {
 </div>
 <div class="tatami-stripes"></div>
 <script>
+const fastForm = document.querySelector('.fast-update-form');
+const fastSwitch = document.getElementById('fast-update-switch');
+if (fastForm && fastSwitch) {
+    fastForm.dataset.clockReading = performance.now();
+    fastSwitch.addEventListener('change', async () => {
+        const enabled = fastSwitch.checked;
+        const now = Number(fastForm.dataset.serverNow) + (performance.now() - Number(fastForm.dataset.clockReading)) / 1000;
+        const nextCheckin = Number(fastForm.dataset.lastCheckin) + Number(fastForm.dataset.interval);
+        const start = Number(fastForm.dataset.lastCheckin) && nextCheckin > now
+            ? `approximately ${new Date(nextCheckin * 1000).toLocaleString()}`
+            : 'the next check-in (time unknown; the lantern may be offline)';
+        const expires = new Date((now + Number(fastForm.dataset.duration)) * 1000).toLocaleString();
+        const message = enabled
+            ? `Fast update should start at ${start}. It expires at approximately ${expires}, even if the lantern has not checked in. Continue?`
+            : 'Disable fast update mode? The lantern will stop fast polling at its next check-in.';
+        if (!window.confirm(message)) {
+            fastSwitch.checked = !enabled;
+            return;
+        }
+        fastForm.querySelector('[name="enabled"]').value = enabled ? '1' : '0';
+        const messageNode = document.getElementById('fast-update-message');
+        const data = new FormData(fastForm);
+        data.set('ajax', '1');
+        fastSwitch.disabled = true;
+        try {
+            const response = await fetch(window.location.href, {method: 'POST', body: data});
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const result = await response.json();
+            fastForm.dataset.fastUntil = result.fast_update_until;
+            fastForm.dataset.serverNow = result.now;
+            fastForm.dataset.clockReading = performance.now();
+            messageNode.textContent = result.message;
+        } catch (error) {
+            fastSwitch.checked = !enabled;
+            messageNode.textContent = 'Could not update fast mode. Please try again.';
+            console.error('Unable to update fast mode:', error);
+        } finally {
+            fastSwitch.disabled = false;
+        }
+    });
+}
+
+const settingsStatus = document.getElementById('settings-status');
+if (settingsStatus && fastForm) {
+    const refreshStatus = async () => {
+        if (document.hidden) return;
+        try {
+            const response = await fetch(`lantern_status.php?lantern=${encodeURIComponent(fastForm.querySelector('[name="lantern_id"]').value)}`, {cache: 'no-store'});
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const status = await response.json();
+            settingsStatus.textContent = status.status;
+            fastForm.dataset.lastCheckin = status.last_checkin;
+            fastForm.dataset.interval = status.interval;
+            fastForm.dataset.fastUntil = status.fast_update_until;
+            fastForm.dataset.serverNow = status.now;
+            fastForm.dataset.clockReading = performance.now();
+            if (!fastSwitch.disabled) fastSwitch.checked = status.fast_update_until > status.now;
+        } catch (error) {
+            settingsStatus.textContent = 'Status unavailable';
+            console.error('Unable to refresh lantern status:', error);
+        }
+    };
+    setInterval(refreshStatus, 5000);
+}
+
 const flickerIntensityAtPosition = (position) => {
     const intensity = position <= 50
         ? 0.1 + (position / 50) * 0.9

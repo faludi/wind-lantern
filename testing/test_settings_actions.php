@@ -65,16 +65,19 @@ $pdo->exec('CREATE TABLE lanterns (
     night_start INTEGER,
     night_end INTEGER,
     color_temperature INTEGER,
-    flicker_intensity REAL
+    flicker_intensity REAL,
+    settings_revision INTEGER NOT NULL DEFAULT 1
 )');
-$pdo->exec("INSERT INTO lanterns VALUES (1, 'AABBCCDDEEFF', 'Old Place', 'https://example.test/checkin.php', 15, 75, 25, 21, 7, -3, 1.5)");
+$pdo->exec("INSERT INTO lanterns VALUES (1, 'AABBCCDDEEFF', 'Old Place', 'https://example.test/checkin.php', 15, 75, 25, 21, 7, -3, 1.5, 1)");
 $storedLantern = $pdo->query('SELECT * FROM lanterns WHERE id = 1')->fetch(PDO::FETCH_ASSOC);
 $persisted = persist_lantern_settings($pdo, $storedLantern, $admin['address'], $admin['setting_values'], $fields);
 assert_same($admin['address'], $persisted['lantern']['address'], 'Persisted address');
 assert_same(500, $persisted['lantern']['settings_update_interval'], 'Persisted server interval');
 assert_same(3, count($persisted['changes']), 'Changed-field summary');
+assert_same(2, $persisted['lantern']['settings_revision'], 'Changed settings increment revision');
 $unchanged = persist_lantern_settings($pdo, $persisted['lantern'], $admin['address'], $admin['setting_values'], $fields);
 assert_same([], $unchanged['changes'], 'Unchanged-field summary');
+assert_same(2, $unchanged['lantern']['settings_revision'], 'Unchanged settings retain revision');
 
 $nonAdmin = validate_lantern_settings_submission($post, $fields, $lantern, false);
 assert_same($lantern['settings_endpoint'], $nonAdmin['setting_values']['settings_endpoint'], 'Non-admin endpoint protection');

@@ -74,7 +74,8 @@ function persist_lantern_settings(PDO $pdo, array $lantern, string $address, arr
         'UPDATE lanterns SET address = :address, settings_endpoint = :settings_endpoint,
          settings_update_interval = :settings_update_interval, lantern_brightness = :lantern_brightness,
          night_brightness = :night_brightness, night_start = :night_start, night_end = :night_end,
-         color_temperature = :color_temperature, flicker_intensity = :flicker_intensity
+         color_temperature = :color_temperature, flicker_intensity = :flicker_intensity,
+         settings_revision = settings_revision + :changed
          WHERE id = :id'
     );
     $statement->execute([
@@ -87,11 +88,12 @@ function persist_lantern_settings(PDO $pdo, array $lantern, string $address, arr
         'night_end' => $settingValues['night_end'],
         'color_temperature' => $settingValues['color_temperature'],
         'flicker_intensity' => $settingValues['flicker_intensity'],
+        'changed' => $changes ? 1 : 0,
         'id' => $lantern['id'],
     ]);
 
     return [
-        'lantern' => array_merge($lantern, ['address' => $address], $settingValues),
+        'lantern' => array_merge($lantern, ['address' => $address, 'settings_revision' => (int)$lantern['settings_revision'] + ($changes ? 1 : 0)], $settingValues),
         'changes' => $changes,
     ];
 }
