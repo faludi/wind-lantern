@@ -4,7 +4,7 @@ declare(strict_types=1);
 function lantern_settings_schema(): array {
     return [
         'address' => [
-            'label' => 'Address',
+            'label' => 'Address or Place to be Monitored',
             'hint' => 'Examples: "350 5th Ave, New York, NY" or "40.749284, -73.985607")',
             'type' => 'string',
             'default' => '',

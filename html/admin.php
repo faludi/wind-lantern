@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/admin_actions.php';
+require_once __DIR__ . '/fast_update.php';
 
 session_set_cookie_params([
     'httponly' => true,
@@ -53,7 +54,7 @@ try {
     if ($hasUsers) {
         $users = $pdo->query('SELECT id, username, email, is_admin, created_at FROM users ORDER BY is_admin DESC, id')->fetchAll();
         $lanterns = $pdo->query(
-            'SELECT lanterns.id, lanterns.mac_address, lanterns.user_id, lanterns.address, lanterns.created_at, lanterns.update_firmware, lanterns.firmware_version, lanterns.last_checkin, lanterns.settings_update_interval, users.username AS owner_username
+            'SELECT lanterns.id, lanterns.mac_address, lanterns.user_id, lanterns.address, lanterns.created_at, lanterns.update_firmware, lanterns.firmware_version, lanterns.last_checkin, lanterns.last_poll_seconds, lanterns.settings_update_interval, lanterns.fast_update_until, users.username AS owner_username
              FROM lanterns JOIN users ON users.id = lanterns.user_id ORDER BY lanterns.id'
         )->fetchAll();
         $selectedUserId = filter_var($_GET['user'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -197,12 +198,13 @@ small { color: #645a50; }
 <button type="submit" style="margin-top:0"><?= $lantern['update_firmware'] ? 'Pending - cancel' : 'Queue update' ?></button>
 </form>
 </td>
-<?php $lastCheckin = $lantern['last_checkin'] ? strtotime((string)$lantern['last_checkin']) : false; ?>
-<?php if ($lastCheckin !== false): ?>
-<?php $nextCheckin = $lastCheckin + (int)$lantern['settings_update_interval'] * 60; ?>
-<td data-checkin-timestamp="<?= $nextCheckin ?>"><?= htmlspecialchars(date('M j, Y g:i A', $nextCheckin)) ?></td>
-<?php else: ?>
+<?php $prediction = lantern_checkin_prediction($lantern, time()); ?>
+<?php if ($prediction['kind'] === 'expected' || $prediction['kind'] === 'possible'): ?>
+<td><?= $prediction['kind'] === 'possible' ? 'Possibly around ' : 'Approximately ' ?><span data-checkin-timestamp="<?= $prediction['time'] ?>"><?= htmlspecialchars(date('M j, Y g:i A', $prediction['time'])) ?></span><?= $prediction['kind'] === 'possible' ? ' (if using the regular interval)' : '' ?></td>
+<?php elseif ($prediction['kind'] === 'unknown'): ?>
 <td>Not yet checked in</td>
+<?php else: ?>
+<td>Time uncertain</td>
 <?php endif; ?>
 </tr>
 <?php endforeach; ?>

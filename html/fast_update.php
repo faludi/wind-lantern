@@ -6,15 +6,31 @@ function fast_update_active(array $lantern, int $now): bool {
     return (int)$lantern['fast_update_until'] > $now;
 }
 
+function lantern_checkin_prediction(array $lantern, int $now): array {
+    $lastCheckin = !empty($lantern['last_checkin']) ? strtotime((string)$lantern['last_checkin']) : false;
+    if ($lastCheckin === false) return ['kind' => 'unknown', 'time' => null];
+
+    $regularInterval = (int)$lantern['settings_update_interval'] * 60;
+    $interval = (int)($lantern['last_poll_seconds'] ?? 0);
+    if ($interval < 1) $interval = $regularInterval;
+    $next = $lastCheckin + $interval;
+
+    // The device may have switched to regular polling after the last recorded fast response.
+    if ($next <= $now && $interval < $regularInterval && !fast_update_active($lantern, $now)) {
+        $next = $lastCheckin + $regularInterval;
+        return ['kind' => $next > $now ? 'possible' : 'overdue', 'time' => $next];
+    }
+    return ['kind' => $next > $now ? 'expected' : 'overdue', 'time' => $next];
+}
+
 function lantern_update_status(array $lantern, int $now): string {
     if ((int)$lantern['reported_revision'] === (int)$lantern['settings_revision']) {
         if ($lantern['reported_status'] === 'applied') return 'Applied';
         if ($lantern['reported_status'] === 'failed') return 'Failed';
     }
-    $lastCheckin = $lantern['last_checkin'] ? strtotime((string)$lantern['last_checkin']) : false;
-    $interval = (int)($lantern['last_poll_seconds'] ?? 0);
-    if ($interval < 1) $interval = (int)$lantern['settings_update_interval'] * 60;
-    if ($lastCheckin === false || $now > $lastCheckin + $interval + 60) return 'Offline';
+    $prediction = lantern_checkin_prediction($lantern, $now);
+    if ($prediction['time'] === null) return 'Check-in unknown';
+    if ($now > $prediction['time'] + 60) return 'Check-in overdue';
     return 'Waiting for Lantern';
 }
 

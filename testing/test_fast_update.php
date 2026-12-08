@@ -48,7 +48,25 @@ $status = [
     'settings_update_interval' => 15, 'last_poll_seconds' => 900,
 ];
 expect_value('Waiting for Lantern', lantern_update_status($status, 1300), 'Remote activation waits for normal check-in');
-expect_value('Offline', lantern_update_status($status, 2000), 'Overdue check-in is offline');
+expect_value(['kind' => 'expected', 'time' => 1900], lantern_checkin_prediction($status, 1300), 'Remote activation does not change the last delivered interval');
+expect_value('Waiting for Lantern', lantern_update_status($status, 1960), 'Overdue allowance includes its boundary');
+expect_value('Check-in overdue', lantern_update_status($status, 2000), 'Overdue check-in does not claim the lantern is offline');
+$status['last_poll_seconds'] = 5;
+expect_value(['kind' => 'expected', 'time' => 1005], lantern_checkin_prediction($status, 1002), 'Fast polling predicts the next fast check-in');
+expect_value(['kind' => 'overdue', 'time' => 1005], lantern_checkin_prediction($status, 1100), 'Active fast mode does not imply a regular interval');
+$status['fast_update_until'] = 1100;
+expect_value(['kind' => 'expected', 'time' => 1005], lantern_checkin_prediction($status, 1002), 'Fast interval remains the estimate before it is due');
+expect_value(['kind' => 'possible', 'time' => 1900], lantern_checkin_prediction($status, 1100), 'Expired fast mode may have returned to regular polling');
+expect_value('Waiting for Lantern', lantern_update_status($status, 1100), 'Possible regular polling avoids a premature overdue status');
+expect_value(['kind' => 'overdue', 'time' => 1900], lantern_checkin_prediction($status, 1900), 'A possible regular check-in is not repeated into the future');
+expect_value('Check-in overdue', lantern_update_status($status, 1961), 'Overdue after the possible regular interval and allowance');
+$status['fast_update_until'] = 0;
+expect_value(['kind' => 'possible', 'time' => 1900], lantern_checkin_prediction($status, 1100), 'Disabled fast mode may have returned to regular polling');
+$status['last_poll_seconds'] = null;
+expect_value(['kind' => 'expected', 'time' => 1900], lantern_checkin_prediction($status, 1100), 'Older firmware uses the regular interval');
+$status['last_checkin'] = null;
+expect_value(['kind' => 'unknown', 'time' => null], lantern_checkin_prediction($status, 1100), 'No check-in has no prediction');
+expect_value('Check-in unknown', lantern_update_status($status, 1100), 'No check-in does not imply an overdue check-in');
 $status['reported_revision'] = 2;
 expect_value('Applied', lantern_update_status($status, 2000), 'Matching acknowledgment is applied');
 $status['reported_status'] = 'failed';

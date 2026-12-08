@@ -1053,10 +1053,11 @@ body {
                         Wind Lanterns update their settings at regular intervals.
                     </div>
                     <?php if ($lantern): ?>
+                    <?php $prediction = lantern_checkin_prediction($lantern, time()); ?>
                     <form method="post" id="fast-update-form" class="fast-update-form"
                         data-fast-until="<?= (int)$lantern['fast_update_until'] ?>"
-                        data-last-checkin="<?= $lantern['last_checkin'] ? (int)strtotime((string)$lantern['last_checkin']) : 0 ?>"
-                        data-interval="<?= (int)($lantern['last_poll_seconds'] ?: (int)$lantern['settings_update_interval'] * 60) ?>"
+                        data-prediction-kind="<?= htmlspecialchars($prediction['kind']) ?>"
+                        data-prediction-time="<?= (int)($prediction['time'] ?? 0) ?>"
                         data-server-now="<?= time() ?>"
                         data-duration="<?= FAST_UPDATE_DURATION_SECONDS ?>">
                         <input type="hidden" name="action" value="fast_update">
@@ -1307,14 +1308,14 @@ body {
 
         <?php if ($lantern): ?>
             <div class="checkin-note">
-                Lantern received settings on:
+                Last settings check-in:
+                <span id="last-checkin"<?php if ($lantern['last_checkin']): ?> data-checkin-timestamp="<?= strtotime((string)$lantern['last_checkin']) ?>"<?php endif; ?>>
                 <?php if ($lantern['last_checkin']): ?>
-                    <span data-checkin-timestamp="<?= strtotime((string)$lantern['last_checkin']) ?>">
                         <?= htmlspecialchars(date('M j, Y g:i A', strtotime((string)$lantern['last_checkin']))) ?>
-                    </span>
                 <?php else: ?>
                     never
                 <?php endif; ?>
+                </span>
             </div>
             <div class="checkin-note">
                 Firmware version:
@@ -1352,10 +1353,14 @@ if (fastForm && fastSwitch) {
     fastSwitch.addEventListener('change', async () => {
         const enabled = fastSwitch.checked;
         const now = Number(fastForm.dataset.serverNow) + (performance.now() - Number(fastForm.dataset.clockReading)) / 1000;
-        const nextCheckin = Number(fastForm.dataset.lastCheckin) + Number(fastForm.dataset.interval);
-        const start = Number(fastForm.dataset.lastCheckin) && nextCheckin > now
-            ? `approximately ${new Date(nextCheckin * 1000).toLocaleString()}`
-            : 'the next check-in (time unknown; the lantern may be offline)';
+        const nextCheckin = Number(fastForm.dataset.predictionTime);
+        const predictionKind = fastForm.dataset.predictionKind;
+        let start = 'the next check-in (time uncertain)';
+        if (nextCheckin > now && predictionKind === 'expected') {
+            start = `approximately ${new Date(nextCheckin * 1000).toLocaleString()}`;
+        } else if (nextCheckin > now && predictionKind === 'possible') {
+            start = `the next check-in (possibly around ${new Date(nextCheckin * 1000).toLocaleString()} if the lantern is using its regular interval)`;
+        }
         const expires = new Date((now + Number(fastForm.dataset.duration)) * 1000).toLocaleString();
         const message = enabled
             ? `Fast update should start at ${start}. It expires at approximately ${expires}, even if the lantern has not checked in. Continue?`
@@ -1396,11 +1401,14 @@ if (settingsStatus && fastForm) {
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const status = await response.json();
             if (status.settings_revision >= latestSavedRevision) settingsStatus.textContent = status.status;
-            fastForm.dataset.lastCheckin = status.last_checkin;
-            fastForm.dataset.interval = status.interval;
+            fastForm.dataset.predictionKind = status.prediction.kind;
+            fastForm.dataset.predictionTime = status.prediction.time ?? 0;
             fastForm.dataset.fastUntil = status.fast_update_until;
             fastForm.dataset.serverNow = status.now;
             fastForm.dataset.clockReading = performance.now();
+            const lastCheckin = document.getElementById('last-checkin');
+            if (lastCheckin) lastCheckin.textContent = status.last_checkin
+                ? formatCheckinTime(status.last_checkin) : 'never';
             if (!fastSwitch.disabled) fastSwitch.checked = status.fast_update_until > status.now;
         } catch (error) {
             settingsStatus.textContent = 'Status unavailable';
@@ -1421,12 +1429,16 @@ const flickerPositionForIntensity = (intensity) => intensity <= 1
     ? ((intensity - 0.1) / 0.9) * 50
     : 50 + ((intensity - 1) / 4) * 50;
 
+function formatCheckinTime(unixSeconds) {
+    return new Date(unixSeconds * 1000).toLocaleString(undefined, {
+        year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
+    });
+}
+
 document.querySelectorAll('[data-checkin-timestamp]').forEach((el) => {
     const unixSeconds = Number(el.dataset.checkinTimestamp);
     if (!Number.isFinite(unixSeconds)) return;
-    el.textContent = new Date(unixSeconds * 1000).toLocaleString(undefined, {
-        year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
-    });
+    el.textContent = formatCheckinTime(unixSeconds);
 });
 
 document.querySelectorAll('[data-flicker-slider]').forEach((slider) => {
