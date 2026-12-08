@@ -40,6 +40,13 @@ class FastUpdateTests(unittest.TestCase):
         module = ast.parse(main_path.read_text())
         function = next(node for node in module.body if isinstance(node, ast.AsyncFunctionDef)
                         and node.name == "wait_with_watchdog")
+        constants = [
+            node for node in module.body if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id in (
+                "BUTTON_LONG_PRESS_MS", "FAST_UPDATE_ACKNOWLEDGMENT_MS",
+                "FAST_UPDATE_ACTIVE_ACKNOWLEDGMENT_MS", "FAST_UPDATE_LONG_PRESS_ACKNOWLEDGMENT_MS"
+            ) for target in node.targets)
+        ]
 
         class Async:
             async def sleep_ms(self, milliseconds):
@@ -52,12 +59,8 @@ class FastUpdateTests(unittest.TestCase):
             "time": ticks, "asyncio": Async(), "hardware": hardware,
             "wdt": type("Watchdog", (), {"feed": lambda self: None})(),
             "fast_update": mode, "acknowledge_fast_update": acknowledge,
-            "BUTTON_LONG_PRESS_MS": 5000,
-            "FAST_UPDATE_ACKNOWLEDGMENT_MS": 500,
-            "FAST_UPDATE_ACTIVE_ACKNOWLEDGMENT_MS": 200,
-            "FAST_UPDATE_LONG_PRESS_ACKNOWLEDGMENT_MS": 1500,
         }
-        exec(compile(ast.Module(body=[function], type_ignores=[]), str(main_path), "exec"), namespace)
+        exec(compile(ast.Module(body=constants + [function], type_ignores=[]), str(main_path), "exec"), namespace)
         return namespace["wait_with_watchdog"]
 
     def test_request_survives_restart_until_server_accepts(self):
@@ -147,7 +150,7 @@ class FastUpdateTests(unittest.TestCase):
         self.assertTrue(requested)
         self.assertTrue(state["long_press_handled"])
         self.assertEqual(requests, ["activate_fast"])
-        self.assertEqual(acknowledgments, [(1500, (0, 100, 0))])
+        self.assertEqual(acknowledgments, [(2500, (0, 100, 0))])
 
     def test_fast_mode_click_only_shows_short_green_feedback(self):
         ticks = FakeTicks()
@@ -168,7 +171,7 @@ class FastUpdateTests(unittest.TestCase):
         self.assertFalse(requested)
         self.assertEqual(acknowledgments, [(200, (0, 100, 0))])
 
-    def test_fast_mode_long_press_requests_regular_mode_with_yellow_feedback(self):
+    def test_fast_mode_long_press_requests_regular_mode_with_blue_feedback(self):
         ticks = FakeTicks()
         acknowledgments = []
         requests = []
@@ -190,7 +193,7 @@ class FastUpdateTests(unittest.TestCase):
         state, requested = asyncio.run(wait(6000, state))
         self.assertTrue(requested)
         self.assertEqual(requests, ["deactivate_fast"])
-        self.assertEqual(acknowledgments, [(1500, (100, 100, 0))])
+        self.assertEqual(acknowledgments, [(2500, (0, 0, 100))])
 
     def test_long_hold_is_recognized_if_release_is_seen_after_a_blocking_update(self):
         ticks = FakeTicks()
@@ -215,7 +218,7 @@ class FastUpdateTests(unittest.TestCase):
         state, requested = asyncio.run(wait(1000, state))
         self.assertTrue(requested)
         self.assertEqual(requests, ["activate_fast"])
-        self.assertEqual(acknowledgments, [(1500, (0, 100, 0))])
+        self.assertEqual(acknowledgments, [(2500, (0, 100, 0))])
 
     def test_feedback_colors_are_displayed_for_requested_durations(self):
         main_path = Path(__file__).resolve().parents[1] / "main.py"
@@ -227,6 +230,7 @@ class FastUpdateTests(unittest.TestCase):
         FakePWM.instances = []
         hardware = LanternHardware(FakePin, FakePWM, lambda ms: None)
         sleeps = []
+        blue_during_sleep = []
 
         class Watchdog:
             def feed(self):
@@ -236,6 +240,7 @@ class FastUpdateTests(unittest.TestCase):
             async def sleep_ms(self, milliseconds):
                 sleeps.append(milliseconds)
                 self_test.assertFalse(lock.acquire(blocking=False))
+                blue_during_sleep.append((hardware.blue.value(), hardware.blue_2.value()))
 
         self_test = self
         namespace = {"asyncio": Async(), "hardware": hardware, "wdt": Watchdog(),
@@ -246,9 +251,33 @@ class FastUpdateTests(unittest.TestCase):
         self.assertEqual(sleeps, [500])
         self.assertEqual([pwm.duty for pwm in FakePWM.instances], [65535, 0, 65535, 0])
         self.assertEqual((hardware.blue.value(), hardware.blue_2.value()), (1, 1))
-        asyncio.run(acknowledge(1500, (100, 100, 0)))
-        self.assertEqual(sleeps, [500, 1500])
-        self.assertEqual([pwm.duty for pwm in FakePWM.instances], [0, 0, 0, 0])
+        asyncio.run(acknowledge(2500, (0, 0, 100)))
+        self.assertEqual(sleeps, [500, 2500])
+        self.assertEqual(blue_during_sleep, [(1, 1), (0, 0)])
+        self.assertEqual([pwm.duty for pwm in FakePWM.instances], [65535] * 4)
+        self.assertEqual((hardware.blue.value(), hardware.blue_2.value()), (1, 1))
+
+    def test_blue_feedback_is_cleared_if_sleep_fails(self):
+        main_path = Path(__file__).resolve().parents[1] / "main.py"
+        module = ast.parse(main_path.read_text())
+        function = next(node for node in module.body if isinstance(node, ast.AsyncFunctionDef)
+                        and node.name == "acknowledge_fast_update")
+        hardware = LanternHardware(FakePin, FakePWM, lambda ms: None)
+        lock = threading.Lock()
+
+        class Async:
+            async def sleep_ms(self, milliseconds):
+                raise RuntimeError("interrupted")
+
+        namespace = {"asyncio": Async(), "hardware": hardware,
+                     "wdt": type("Watchdog", (), {"feed": lambda self: None})(),
+                     "candle_output_lock": lock}
+        exec(compile(ast.Module(body=[function], type_ignores=[]), str(main_path), "exec"), namespace)
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            asyncio.run(namespace["acknowledge_fast_update"](2500, (0, 0, 100)))
+        self.assertEqual((hardware.blue.value(), hardware.blue_2.value()), (1, 1))
+        self.assertTrue(lock.acquire(blocking=False))
+        lock.release()
 
     def test_fast_mode_survives_restart_and_expires_using_synced_time(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -34,7 +34,7 @@ The settings flow is:
 
 If the server cannot be reached, the device continues using its local settings. The firmware also refreshes weather data periodically and uses the configured address to resolve its location and timezone.
 
-During normal operation, press the setup button once to request fast update mode. The lantern turns green at full brightness for half a second to acknowledge the request, then contacts the server and checks settings every five seconds for two hours. If the server is unreachable, the request is saved and retried; the two hours begin when the server accepts it. A press while fast mode is active does not extend or disable it. Holding the button during startup still opens Wi-Fi setup.
+During normal operation, click the setup button to request one immediate settings update; the lantern shows green for 500 ms. Hold the button for five seconds to request fast update mode; the lantern shows green for 2.5 seconds, then contacts the server and checks settings every five seconds for two hours. In fast mode, a click shows green for 200 ms, while another five-second hold requests a return to regular mode and shows blue for 2.5 seconds. If the server is unreachable, mode requests are saved and retried; the two hours begin when the server accepts activation. Holding the button during startup still opens Wi-Fi setup.
 
 The active expiry is saved locally as well as on the server, so fast polling resumes after a reboot even if the server is temporarily unreachable. If neither time synchronization nor a retained clock is available after a reboot, the lantern uses the last known remaining duration until it can synchronize; its local timeout may then run late. The server still expires the mode at the original time.
 
