@@ -48,3 +48,17 @@ function activate_fast_update(PDO $pdo, string $mac, string $requestId, int $now
         'mac' => $mac, 'now' => $now, 'previous_request' => $requestId,
     ]);
 }
+
+function deactivate_fast_update(PDO $pdo, string $mac, string $requestId): void {
+    if (!preg_match('/^[a-f0-9]{16,64}$/', $requestId)) {
+        throw new InvalidArgumentException('Invalid fast update request.');
+    }
+    $statement = $pdo->prepare(
+        'UPDATE lanterns SET fast_update_until = 0, fast_update_request = :request
+         WHERE mac_address = :mac AND is_active = 1
+           AND (fast_update_request IS NULL OR fast_update_request <> :previous_request)'
+    );
+    $statement->execute([
+        'request' => $requestId, 'mac' => $mac, 'previous_request' => $requestId,
+    ]);
+}

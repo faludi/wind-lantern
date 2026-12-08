@@ -35,6 +35,31 @@ class FakeTicks:
 
 
 class FastUpdateTests(unittest.TestCase):
+    def load_button_wait(self, ticks, hardware, mode, acknowledgments):
+        main_path = Path(__file__).resolve().parents[1] / "main.py"
+        module = ast.parse(main_path.read_text())
+        function = next(node for node in module.body if isinstance(node, ast.AsyncFunctionDef)
+                        and node.name == "wait_with_watchdog")
+
+        class Async:
+            async def sleep_ms(self, milliseconds):
+                ticks.now += milliseconds
+
+        async def acknowledge(duration_ms, color=(0, 100, 0)):
+            acknowledgments.append((duration_ms, color))
+
+        namespace = {
+            "time": ticks, "asyncio": Async(), "hardware": hardware,
+            "wdt": type("Watchdog", (), {"feed": lambda self: None})(),
+            "fast_update": mode, "acknowledge_fast_update": acknowledge,
+            "BUTTON_LONG_PRESS_MS": 5000,
+            "FAST_UPDATE_ACKNOWLEDGMENT_MS": 500,
+            "FAST_UPDATE_ACTIVE_ACKNOWLEDGMENT_MS": 200,
+            "FAST_UPDATE_LONG_PRESS_ACKNOWLEDGMENT_MS": 1500,
+        }
+        exec(compile(ast.Module(body=[function], type_ignores=[]), str(main_path), "exec"), namespace)
+        return namespace["wait_with_watchdog"]
+
     def test_request_survives_restart_until_server_accepts(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "request.json")
@@ -42,12 +67,30 @@ class FastUpdateTests(unittest.TestCase):
             mode = FastUpdate(ticks, path)
             self.assertTrue(mode.request())
             request_id = mode.request_id
+            self.assertEqual(mode.request_action, "activate_fast")
             self.assertFalse(mode.request())
 
             restarted = FastUpdate(ticks, path)
             self.assertEqual(restarted.request_id, request_id)
+            self.assertEqual(restarted.request_action, "activate_fast")
             self.assertTrue(restarted.accepted())
             self.assertIsNone(FastUpdate(ticks, path).request_id)
+
+    def test_deactivation_request_survives_restart_until_server_accepts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "request.json")
+            ticks = FakeTicks()
+            mode = FastUpdate(ticks, path)
+            self.assertTrue(mode.set_remote(8200, 7200))
+            self.assertTrue(mode.request("deactivate_fast"))
+            request_id = mode.request_id
+
+            restarted = FastUpdate(ticks, path)
+            self.assertEqual(restarted.request_id, request_id)
+            self.assertEqual(restarted.request_action, "deactivate_fast")
+            self.assertTrue(restarted.set_remote(0, 0))
+            self.assertTrue(restarted.accepted())
+            self.assertFalse(FastUpdate(ticks, path).active())
 
     def test_active_window_expires_and_ignores_button(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -61,61 +104,128 @@ class FastUpdateTests(unittest.TestCase):
             self.assertFalse(mode.active())
             self.assertTrue(mode.request())
 
-    def test_button_interrupts_wait_once_per_press(self):
-        main_path = Path(__file__).resolve().parents[1] / "main.py"
-        module = ast.parse(main_path.read_text())
-        function = next(node for node in module.body if isinstance(node, ast.AsyncFunctionDef)
-                        and node.name == "wait_with_watchdog")
+    def test_regular_mode_click_schedules_one_immediate_update(self):
         ticks = FakeTicks()
-        presses = iter([True, True, False, True])
-        requests = []
+        presses = iter([True, False])
+        acknowledgments = []
 
         class Hardware:
             def setup_button_pressed(self):
                 return next(presses)
 
-        class Watchdog:
-            def feed(self):
-                pass
+        class Mode:
+            def active(self):
+                return False
 
-        class Async:
-            async def sleep_ms(self, milliseconds):
-                ticks.now += milliseconds
+        wait = self.load_button_wait(ticks, Hardware(), Mode(), acknowledgments)
+        state = {"held": False, "pressed_at": None, "long_press_handled": False}
+        state, requested = asyncio.run(wait(1000, state))
+        self.assertTrue(requested)
+        self.assertFalse(state["held"])
+        self.assertEqual(acknowledgments, [(500, (0, 100, 0))])
+
+    def test_long_press_requests_fast_mode_with_green_feedback(self):
+        ticks = FakeTicks()
+        acknowledgments = []
+        requests = []
+
+        class Hardware:
+            def setup_button_pressed(self):
+                return True
 
         class Mode:
             def active(self):
                 return False
 
-            def request(self):
-                requests.append(ticks.now)
+            def request(self, action="activate_fast"):
+                requests.append(action)
                 return True
 
-        async def acknowledge(_duration_ms):
-            pass
-
-        namespace = {"time": ticks, "asyncio": Async(), "hardware": Hardware(),
-                     "wdt": Watchdog(), "fast_update": Mode(),
-                     "acknowledge_fast_update": acknowledge,
-                     "FAST_UPDATE_ACKNOWLEDGMENT_MS": 1000}
-        exec(compile(ast.Module(body=[function], type_ignores=[]), str(main_path), "exec"), namespace)
-        wait = namespace["wait_with_watchdog"]
-        held, requested = asyncio.run(wait(1000, False))
+        wait = self.load_button_wait(ticks, Hardware(), Mode(), acknowledgments)
+        state = {"held": False, "pressed_at": None, "long_press_handled": False}
+        state, requested = asyncio.run(wait(6000, state))
         self.assertTrue(requested)
-        held, requested = asyncio.run(wait(1000, held))
-        self.assertTrue(requested)
-        self.assertEqual(len(requests), 2)
+        self.assertTrue(state["long_press_handled"])
+        self.assertEqual(requests, ["activate_fast"])
+        self.assertEqual(acknowledgments, [(1500, (0, 100, 0))])
 
-    def test_button_acknowledgment_holds_full_green_for_1000ms(self):
+    def test_fast_mode_click_only_shows_short_green_feedback(self):
+        ticks = FakeTicks()
+        presses = iter([True, False])
+        acknowledgments = []
+
+        class Hardware:
+            def setup_button_pressed(self):
+                return next(presses)
+
+        class Mode:
+            def active(self):
+                return True
+
+        wait = self.load_button_wait(ticks, Hardware(), Mode(), acknowledgments)
+        state = {"held": False, "pressed_at": None, "long_press_handled": False}
+        state, requested = asyncio.run(wait(1000, state))
+        self.assertFalse(requested)
+        self.assertEqual(acknowledgments, [(200, (0, 100, 0))])
+
+    def test_fast_mode_long_press_requests_regular_mode_with_yellow_feedback(self):
+        ticks = FakeTicks()
+        acknowledgments = []
+        requests = []
+
+        class Hardware:
+            def setup_button_pressed(self):
+                return True
+
+        class Mode:
+            def active(self):
+                return True
+
+            def request(self, action="activate_fast"):
+                requests.append(action)
+                return True
+
+        wait = self.load_button_wait(ticks, Hardware(), Mode(), acknowledgments)
+        state = {"held": False, "pressed_at": None, "long_press_handled": False}
+        state, requested = asyncio.run(wait(6000, state))
+        self.assertTrue(requested)
+        self.assertEqual(requests, ["deactivate_fast"])
+        self.assertEqual(acknowledgments, [(1500, (100, 100, 0))])
+
+    def test_long_hold_is_recognized_if_release_is_seen_after_a_blocking_update(self):
+        ticks = FakeTicks()
+        ticks.now = 6000
+        acknowledgments = []
+        requests = []
+
+        class Hardware:
+            def setup_button_pressed(self):
+                return False
+
+        class Mode:
+            def active(self):
+                return False
+
+            def request(self, action="activate_fast"):
+                requests.append(action)
+                return True
+
+        wait = self.load_button_wait(ticks, Hardware(), Mode(), acknowledgments)
+        state = {"held": True, "pressed_at": 0, "long_press_handled": False}
+        state, requested = asyncio.run(wait(1000, state))
+        self.assertTrue(requested)
+        self.assertEqual(requests, ["activate_fast"])
+        self.assertEqual(acknowledgments, [(1500, (0, 100, 0))])
+
+    def test_feedback_colors_are_displayed_for_requested_durations(self):
         main_path = Path(__file__).resolve().parents[1] / "main.py"
         module = ast.parse(main_path.read_text())
-        functions = [node for node in module.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                     and node.name in ("acknowledge_fast_update", "wait_with_watchdog", "set_candle_output")]
-        ticks = FakeTicks()
+        function = next(node for node in module.body if isinstance(node, ast.AsyncFunctionDef)
+                        and node.name == "acknowledge_fast_update")
         lock = threading.Lock()
         FakePin.instances = []
         FakePWM.instances = []
         hardware = LanternHardware(FakePin, FakePWM, lambda ms: None)
-        hardware.setup_button_pressed = lambda: True
         sleeps = []
 
         class Watchdog:
@@ -125,98 +235,20 @@ class FastUpdateTests(unittest.TestCase):
         class Async:
             async def sleep_ms(self, milliseconds):
                 sleeps.append(milliseconds)
-                self.assert_green()
-                self.assert_locked()
-                ticks.now += milliseconds
-
-            def assert_green(self):
-                self_test.assertEqual([pwm.duty for pwm in FakePWM.instances], [65535, 0, 65535, 0])
-                self_test.assertEqual((hardware.blue.value(), hardware.blue_2.value()), (1, 1))
-
-            def assert_locked(self):
                 self_test.assertFalse(lock.acquire(blocking=False))
 
-        class Mode:
-            def active(self):
-                return False
-
-            def request(self):
-                return True
-
         self_test = self
-        namespace = {"time": ticks, "asyncio": Async(), "hardware": hardware, "wdt": Watchdog(),
-                     "fast_update": Mode(), "candle_output_lock": lock, "FAST_UPDATE_ACKNOWLEDGMENT_MS": 1000}
-        exec(compile(ast.Module(body=functions, type_ignores=[]), str(main_path), "exec"), namespace)
-        held, requested = asyncio.run(namespace["wait_with_watchdog"](1000, False))
-        self.assertTrue(held)
-        self.assertTrue(requested)
-        self.assertEqual(sleeps, [1000])
-        namespace["set_candle_output"](hardware.set_primary_duties, 3, 30)
-        namespace["set_candle_output"](hardware.set_secondary_duties, 3, 30)
-        self.assertEqual([pwm.duty for pwm in FakePWM.instances], [1966, 19660, 1966, 19660])
-
-    def test_active_fast_mode_button_acknowledges_for_200ms(self):
-        main_path = Path(__file__).resolve().parents[1] / "main.py"
-        module = ast.parse(main_path.read_text())
-        function = next(node for node in module.body if isinstance(node, ast.AsyncFunctionDef)
-                        and node.name == "wait_with_watchdog")
-        ticks = FakeTicks()
-        acknowledgments = []
-
-        class Async:
-            async def sleep_ms(self, milliseconds):
-                ticks.now += milliseconds
-
-        class Mode:
-            def active(self):
-                return True
-
-            def request(self):
-                return False
-
-        async def acknowledge(duration_ms):
-            acknowledgments.append(duration_ms)
-
-        namespace = {
-            "time": ticks, "asyncio": Async(),
-            "hardware": type("Hardware", (), {"setup_button_pressed": lambda self: True})(),
-            "wdt": type("Watchdog", (), {"feed": lambda self: None})(),
-            "fast_update": Mode(),
-            "acknowledge_fast_update": acknowledge,
-            "FAST_UPDATE_ACTIVE_ACKNOWLEDGMENT_MS": 200,
-        }
+        namespace = {"asyncio": Async(), "hardware": hardware, "wdt": Watchdog(),
+                     "candle_output_lock": lock}
         exec(compile(ast.Module(body=[function], type_ignores=[]), str(main_path), "exec"), namespace)
-        self.assertEqual(asyncio.run(namespace["wait_with_watchdog"](100, False)), (True, False))
-        self.assertEqual(acknowledgments, [200])
-
-    def test_rejected_button_request_does_not_acknowledge(self):
-        main_path = Path(__file__).resolve().parents[1] / "main.py"
-        module = ast.parse(main_path.read_text())
-        function = next(node for node in module.body if isinstance(node, ast.AsyncFunctionDef)
-                        and node.name == "wait_with_watchdog")
-        ticks = FakeTicks()
-        acknowledgments = []
-
-        class Async:
-            async def sleep_ms(self, milliseconds):
-                ticks.now += milliseconds
-
-        async def acknowledge(_duration_ms):
-            acknowledgments.append(True)
-
-        namespace = {
-            "time": ticks, "asyncio": Async(),
-            "hardware": type("Hardware", (), {"setup_button_pressed": lambda self: True})(),
-            "wdt": type("Watchdog", (), {"feed": lambda self: None})(),
-            "fast_update": type("Mode", (), {
-                "active": lambda self: False,
-                "request": lambda self: False,
-            })(),
-            "acknowledge_fast_update": acknowledge,
-        }
-        exec(compile(ast.Module(body=[function], type_ignores=[]), str(main_path), "exec"), namespace)
-        self.assertEqual(asyncio.run(namespace["wait_with_watchdog"](100, False)), (True, False))
-        self.assertEqual(acknowledgments, [])
+        acknowledge = namespace["acknowledge_fast_update"]
+        asyncio.run(acknowledge(500))
+        self.assertEqual(sleeps, [500])
+        self.assertEqual([pwm.duty for pwm in FakePWM.instances], [65535, 0, 65535, 0])
+        self.assertEqual((hardware.blue.value(), hardware.blue_2.value()), (1, 1))
+        asyncio.run(acknowledge(1500, (100, 100, 0)))
+        self.assertEqual(sleeps, [500, 1500])
+        self.assertEqual([pwm.duty for pwm in FakePWM.instances], [0, 0, 0, 0])
 
     def test_fast_mode_survives_restart_and_expires_using_synced_time(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -28,6 +28,13 @@ activate_fast_update($pdo, 'AABBCCDDEEFF', 'abcdef0123456789', 1000 + FAST_UPDAT
 expect_value(1000 + FAST_UPDATE_DURATION_SECONDS, (int)$row()['fast_update_until'], 'Late retry cannot reactivate');
 activate_fast_update($pdo, 'AABBCCDDEEFF', '1111111111111111', 1000 + FAST_UPDATE_DURATION_SECONDS);
 expect_value(1000 + 2 * FAST_UPDATE_DURATION_SECONDS, (int)$row()['fast_update_until'], 'New request activates after expiry');
+$disableId = '2222222222222222';
+deactivate_fast_update($pdo, 'AABBCCDDEEFF', $disableId);
+expect_value(0, (int)$row()['fast_update_until'], 'Button deactivates fast mode');
+deactivate_fast_update($pdo, 'AABBCCDDEEFF', $disableId);
+expect_value(0, (int)$row()['fast_update_until'], 'Retried request keeps regular mode');
+activate_fast_update($pdo, 'AABBCCDDEEFF', '3333333333333333', 3000);
+expect_value(3000 + FAST_UPDATE_DURATION_SECONDS, (int)$row()['fast_update_until'], 'Fast mode can be reactivated after deactivation');
 report_settings_result($pdo, 'AABBCCDDEEFF', 1, 'applied');
 expect_value(0, (int)$row()['reported_revision'], 'Stale acknowledgment is ignored');
 report_settings_result($pdo, 'AABBCCDDEEFF', 2, 'failed');

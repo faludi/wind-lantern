@@ -43,6 +43,11 @@ try {
                 $statement = $pdo->prepare('SELECT fast_update_until FROM lanterns WHERE mac_address = :mac AND is_active = 1');
                 $statement->execute(['mac' => $mac]);
                 $expires = (int)$statement->fetchColumn();
+            } elseif (($body['action'] ?? '') === 'deactivate_fast') {
+                deactivate_fast_update($pdo, $mac, (string)($body['request_id'] ?? ''));
+                $statement = $pdo->prepare('SELECT fast_update_until FROM lanterns WHERE mac_address = :mac AND is_active = 1');
+                $statement->execute(['mac' => $mac]);
+                $expires = (int)$statement->fetchColumn();
             } elseif (($body['action'] ?? '') === 'report_settings') {
                 $revision = filter_var($body['revision'] ?? null, FILTER_VALIDATE_INT);
                 if ($revision === false) throw new InvalidArgumentException('Invalid revision.');
