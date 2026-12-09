@@ -200,7 +200,7 @@ small { color: #645a50; }
 </td>
 <?php $prediction = lantern_checkin_prediction($lantern, time()); ?>
 <?php if ($prediction['kind'] === 'expected' || $prediction['kind'] === 'possible'): ?>
-<td><?= $prediction['kind'] === 'possible' ? 'Possibly around ' : 'Approximately ' ?><span data-checkin-timestamp="<?= $prediction['time'] ?>"><?= htmlspecialchars(date('M j, Y g:i A', $prediction['time'])) ?></span><?= $prediction['kind'] === 'possible' ? ' (if using the regular interval)' : '' ?></td>
+<td><?= $prediction['kind'] === 'possible' ? 'Possibly around ' : 'Expected ' ?><span data-checkin-timestamp="<?= $prediction['time'] ?>"><?= htmlspecialchars(date('M j, Y g:i A', $prediction['time'])) ?></span><?= $prediction['kind'] === 'possible' ? ' (if using the regular interval)' : '' ?></td>
 <?php elseif ($prediction['kind'] === 'unknown'): ?>
 <td>Not yet checked in</td>
 <?php else: ?>
