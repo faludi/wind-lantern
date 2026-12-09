@@ -23,6 +23,10 @@ The PHP application in `html/` stores users, lanterns, and their settings in MyS
 4. Register the device's MAC address in the admin page. The first successful check-in receives its address and settings; the firmware periodically checks again based on `settings_update_interval`.
 5. To request a firmware update, queue it for the lantern in the admin page. The next check-in claims the one-time request, and the device pulls the firmware repository and restarts.
 
+The updater stages changed files in `/.ugit-stage` and checks their sizes and Git blob hashes before installing them. A failed download does not install files or request a reset. Installation is not atomic across files, so power loss or a write error during installation can still leave a partial update; the backup is for manual recovery and does not restore all file types. Staging needs space for all changed files in addition to the backup. If an interruption leaves `/.ugit-stage` behind, later updates stop before replacing the backup or staging directory: after checking the device state, remove that staging directory and its contents manually before retrying.
+
+`/ugit.py` is protected from firmware sync. Copy the updated `ugit.py` to a test device separately before testing these updater changes; updating `main.py` alone does not install the new updater.
+
 Existing devices keep the endpoint in their own `config.json`; updating the database or firmware default does not change it. Update that file on devices still using the old endpoint if they cannot reach it to receive the new setting.
 
 The check-in endpoint is public to the device and does not require a dashboard login. It accepts fast-mode activations and settings acknowledgments based only on the matching active MAC address; these can be spoofed by someone who knows that address. The older `wind_lantern_settings.json` settings path is not used by the current firmware.
