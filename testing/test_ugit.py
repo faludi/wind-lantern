@@ -59,7 +59,7 @@ class UGitTests(unittest.TestCase):
         self.os = DeviceOS(self.temp.name)
         self.machine = types.SimpleNamespace(reset=Mock())
         self.requests = types.SimpleNamespace(get=Mock())
-        spec = importlib.util.spec_from_file_location("ugit_test_module", ROOT / "ugit.py")
+        spec = importlib.util.spec_from_file_location("ugit_test_module", ROOT / "ugit_candidate.py")
         self.ugit = importlib.util.module_from_spec(spec)
         with patch.dict("sys.modules", {
             "urequests": self.requests,
@@ -116,6 +116,14 @@ class UGitTests(unittest.TestCase):
         self.assertFalse(self.os.path(".ugit-stage").exists())
         self.assertIn("/main.py updated", log)
         self.machine.reset.assert_called_once()
+
+    def test_removed_candidate_is_deleted_but_recovery_copy_is_protected(self):
+        self.write("ugit_candidate.py", b"candidate")
+        self.os.path("lib").mkdir()
+        self.write("lib/ugit_previous.py", b"previous")
+        self.update()
+        self.assertFalse(self.os.path("ugit_candidate.py").exists())
+        self.assertEqual(self.os.path("lib/ugit_previous.py").read_bytes(), b"previous")
 
     def test_bad_second_download_preserves_all_live_files(self):
         for data in (b"short", b"bad module"):
@@ -219,6 +227,85 @@ class FirmwareUpdateTests(unittest.TestCase):
                 thread.start_new_thread.assert_called_once()
                 feeder.deinit.assert_called_once()
                 reset.assert_not_called()
+
+
+class UpdaterSelectionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.os = DeviceOS(self.temp.name)
+        self.sys = types.SimpleNamespace(modules={})
+        module = ast.parse((ROOT / "main.py").read_text())
+        functions = [node for node in module.body if isinstance(node, ast.FunctionDef)
+                     and node.name in ("_file_exists", "_same_file", "load_updater")]
+        namespace = {
+            "sys": self.sys, "os": self.os,
+            "open": lambda path, *args: open(self.os.path(path), *args),
+        }
+        exec(compile(ast.Module(body=functions, type_ignores=[]), "main.py", "exec"), namespace)
+        self.load = namespace["load_updater"]
+        self.old = b"def safe_pull_all(): return 'old'\n"
+        self.new = b"def safe_pull_all(): return 'new'\n"
+        self.os.path("ugit.py").write_bytes(self.old)
+
+    def select(self):
+        import builtins
+        real_import = builtins.__import__
+
+        def importing(name, *args, **kwargs):
+            if name == "ugit":
+                namespace = {}
+                exec(compile(self.os.path("ugit.py").read_bytes(), "ugit.py", "exec"), namespace)
+                return types.SimpleNamespace(**namespace)
+            return real_import(name, *args, **kwargs)
+
+        with patch("builtins.__import__", side_effect=importing):
+            return self.load().safe_pull_all()
+
+    def test_installs_changed_candidate_and_keeps_backup_and_candidate(self):
+        self.os.path("ugit_candidate.py").write_bytes(self.new)
+        self.assertEqual(self.select(), "new")
+        self.assertEqual(self.os.path("ugit.py").read_bytes(), self.new)
+        self.assertEqual(self.os.path("ugit_candidate.py").read_bytes(), self.new)
+        self.assertEqual(self.os.path("lib/ugit_previous.py").read_bytes(), self.old)
+        self.assertEqual(self.select(), "new")
+        self.assertEqual(self.os.path("lib/ugit_previous.py").read_bytes(), self.old)
+        self.os.remove("/ugit_candidate.py")
+        self.assertEqual(self.select(), "new")
+        self.assertEqual(self.os.path("ugit.py").read_bytes(), self.new)
+
+    def test_missing_candidate_leaves_installed_updater_unchanged(self):
+        self.assertEqual(self.select(), "old")
+        self.assertFalse(self.os.path("lib").exists())
+
+    def test_interrupted_install_recovers_then_installs_candidate(self):
+        self.os.path("lib").mkdir()
+        self.os.rename("/ugit.py", "/lib/ugit_previous.py")
+        self.os.path("ugit_candidate.py").write_bytes(self.new)
+        self.assertEqual(self.select(), "new")
+        self.assertEqual(self.os.path("lib/ugit_previous.py").read_bytes(), self.old)
+
+    def test_failed_install_restores_previous_updater(self):
+        self.os.path("ugit_candidate.py").write_bytes(self.new)
+        rename = self.os.rename
+
+        def fail_install(old, new):
+            if old == "/lib/ugit_next.tmp":
+                raise OSError(5, "write failure")
+            return rename(old, new)
+
+        self.os.rename = fail_install
+        self.assertEqual(self.select(), "old")
+        self.assertEqual(self.os.path("ugit.py").read_bytes(), self.old)
+        self.assertEqual(self.os.path("ugit_candidate.py").read_bytes(), self.new)
+
+    def test_broken_candidate_restores_previous_updater(self):
+        self.os.path("ugit_candidate.py").write_bytes(b"def broken(:\n")
+        self.assertEqual(self.select(), "old")
+        self.assertEqual(self.os.path("ugit.py").read_bytes(), self.old)
+
+    def test_candidate_is_same_as_modified_updater(self):
+        self.assertEqual((ROOT / "ugit_candidate.py").read_bytes(), (ROOT / "ugit.py").read_bytes())
 
 
 if __name__ == "__main__":

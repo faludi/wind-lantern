@@ -48,8 +48,9 @@ Use an accessible spare device and preserve copies of its files before testing.
 Record board, MicroPython version, filesystem, available flash, date, and results.
 No hardware tests have been completed yet.
 
-- [ ] Copy the modified `ugit.py` directly to the device; it is protected from
-      normal ugit synchronization. Install matching application changes too.
+- [ ] Start with the original `ugit.py`; deploy `main.py` and
+      `ugit_candidate.py` with the old updater. Confirm the candidate is copied
+      into `ugit.py` after restart, and recovery works for an invalid candidate.
 - [ ] Perform successful updates with multiple changed and new files, including
       nested paths; verify bytes/hashes, obsolete-file removal, and restart.
 - [ ] Disconnect Wi-Fi while a later file is downloading; verify existing live
