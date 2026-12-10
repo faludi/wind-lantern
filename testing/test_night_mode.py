@@ -82,12 +82,14 @@ class NightModeRuntimeTests(unittest.TestCase):
             "night_mode_fade_from": 10,
             "night_mode_fade_to": 10,
             "night_mode_fade_start": None,
+            "night_mode_brightness_settings": (100, 10),
             "night_mode_next_update": 0,
             "night_mode_next_save": None,
             "NIGHT_MODE_UPDATE_INTERVAL_MS": 1000,
             "night_mode_persisted": True,
             "night_mode_active": True,
             "save_night_mode": self.save,
+            "fast_update": type("Fast", (), {"active": lambda self: False})(),
         }
         exec(compile(ast.Module(body=functions, type_ignores=[]), str(main_path), "exec"), self.namespace)
 
@@ -216,6 +218,85 @@ class NightModeRuntimeTests(unittest.TestCase):
         self.namespace["initial_time_sync_complete"] = True
         self.ticks.hour = 8
         self.assertEqual(update(), 20)
+
+    def test_fast_mode_applies_active_brightness_on_next_frame(self):
+        for night, key, initial in (
+            (False, "lantern_brightness", 100),
+            (True, "night_brightness", 10),
+        ):
+            with self.subTest(night=night):
+                self.setUp()
+                self.ticks.hour = 23 if night else 12
+                self.namespace.update({
+                    "initial_time_sync_complete": True,
+                    "night_mode_persisted": night,
+                    "night_mode_active": night,
+                    "night_mode_current": initial,
+                    "night_mode_target": initial,
+                    "fast_update": type("Fast", (), {"active": lambda self: True})(),
+                })
+                update = self.namespace["update_night_mode_state"]
+                self.assertEqual(update(), initial)
+                self.ticks.now = 100
+                self.namespace["runtime_settings"][key] = 50
+                self.assertEqual(update(), 50)
+                self.assertIsNone(self.namespace["night_mode_fade_start"])
+
+    def test_fast_brightness_change_interrupts_fade_but_schedule_still_fades(self):
+        self.namespace.update({
+            "initial_time_sync_complete": True,
+            "fast_update": type("Fast", (), {"active": lambda self: True})(),
+        })
+        update = self.namespace["update_night_mode_state"]
+        self.assertEqual(update(), 10)
+        self.ticks.hour = 8
+        self.ticks.now = 1000
+        self.assertEqual(update(), 10)
+        self.ticks.now = 8500
+        self.assertEqual(update(), 55)
+        self.namespace["runtime_settings"]["lantern_brightness"] = 80
+        self.assertEqual(update(), 80)
+        self.ticks.now = 9000
+        self.assertEqual(update(), 80)
+
+    def test_inactive_brightness_change_does_not_cancel_fade_in_fast_mode(self):
+        self.namespace.update({
+            "initial_time_sync_complete": True,
+            "fast_update": type("Fast", (), {"active": lambda self: True})(),
+        })
+        update = self.namespace["update_night_mode_state"]
+        update()
+        self.ticks.hour = 8
+        self.ticks.now = 1000
+        update()
+        self.ticks.now = 8500
+        self.namespace["runtime_settings"]["night_brightness"] = 30
+        self.assertEqual(update(), 55)
+        self.ticks.now = 16000
+        self.assertEqual(update(), 100)
+
+    def test_regular_mode_brightness_change_still_fades(self):
+        self.namespace["initial_time_sync_complete"] = True
+        update = self.namespace["update_night_mode_state"]
+        self.assertEqual(update(), 10)
+        self.namespace["runtime_settings"]["night_brightness"] = 70
+        self.ticks.now = 1000
+        self.assertEqual(update(), 10)
+        self.ticks.now = 8500
+        self.assertEqual(update(), 40)
+        self.ticks.now = 16000
+        self.assertEqual(update(), 70)
+
+    def test_entering_fast_mode_does_not_cancel_existing_fade(self):
+        self.namespace["initial_time_sync_complete"] = True
+        update = self.namespace["update_night_mode_state"]
+        update()
+        self.namespace["runtime_settings"]["night_brightness"] = 70
+        self.ticks.now = 1000
+        self.assertEqual(update(), 10)
+        self.namespace["fast_update"] = type("Fast", (), {"active": lambda self: True})()
+        self.ticks.now = 8500
+        self.assertEqual(update(), 40)
 
 
 class NightModeStartupTests(unittest.TestCase):
