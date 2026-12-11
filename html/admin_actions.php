@@ -88,6 +88,23 @@ function handle_admin_post(PDO $pdo, bool $hasUsers, array $post): array {
             $result['updated_user'] = ['id' => (int)$userId, 'username' => $username];
             $result['success'] = 'User updated.';
         }
+    } elseif ($action === 'reset_enrollment') {
+        $lanternId = filter_var($post['lantern_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($lanternId === false) {
+            $result['errors'][] = 'Lantern not found.';
+        } else {
+            $statement = $pdo->prepare(
+                'UPDATE lanterns SET key_download_allowed = 1, ' .
+                'revoked_pending_nonce = COALESCE(pending_key_nonce, revoked_pending_nonce), pending_key_nonce = NULL, ' .
+                'key_revoked = CASE WHEN key_hash IS NULL THEN 0 ELSE 1 END WHERE id = :id'
+            );
+            $statement->execute(['id' => $lanternId]);
+            if ($statement->rowCount() === 0) {
+                $result['errors'][] = 'Lantern not found or enrollment already reset.';
+            } else {
+                $result['success'] = 'Key enrollment reset. The previous key cannot check in.';
+            }
+        }
     } elseif ($action === 'set_firmware_update') {
         $lanternId = filter_var($post['lantern_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         if ($lanternId === false) {

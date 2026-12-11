@@ -54,7 +54,7 @@ try {
     if ($hasUsers) {
         $users = $pdo->query('SELECT id, username, email, is_admin, created_at FROM users ORDER BY is_admin DESC, id')->fetchAll();
         $lanterns = $pdo->query(
-            'SELECT lanterns.id, lanterns.mac_address, lanterns.user_id, lanterns.address, lanterns.created_at, lanterns.update_firmware, lanterns.firmware_version, lanterns.last_checkin, lanterns.last_poll_seconds, lanterns.settings_update_interval, lanterns.fast_update_until, users.username AS owner_username
+            'SELECT lanterns.id, lanterns.mac_address, lanterns.user_id, lanterns.address, lanterns.created_at, lanterns.update_firmware, lanterns.firmware_version, lanterns.last_checkin, lanterns.last_poll_seconds, lanterns.settings_update_interval, lanterns.fast_update_until, lanterns.key_hash, lanterns.key_download_allowed, lanterns.legacy_mac_checkin, lanterns.key_revoked, users.username AS owner_username
              FROM lanterns JOIN users ON users.id = lanterns.user_id ORDER BY lanterns.id'
         )->fetchAll();
         $selectedUserId = filter_var($_GET['user'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -182,7 +182,7 @@ small { color: #645a50; }
 <p>No lanterns found.</p>
 <?php else: ?>
 <table>
-<thead><tr><th>MAC address</th><th>Owner</th><th>Firmware</th><th>Firmware update</th><th>Next check-in</th></tr></thead>
+<thead><tr><th>MAC address</th><th>Owner</th><th>Firmware</th><th>Firmware update</th><th>Key enrollment</th><th>Next check-in</th></tr></thead>
 <tbody>
 <?php foreach ($lanterns as $lantern): ?>
 <tr>
@@ -196,6 +196,15 @@ small { color: #645a50; }
 <input type="hidden" name="lantern_id" value="<?= (int)$lantern['id'] ?>">
 <input type="hidden" name="update_firmware" value="<?= $lantern['update_firmware'] ? '0' : '1' ?>">
 <button type="submit" style="margin-top:0"><?= $lantern['update_firmware'] ? 'Pending - cancel' : 'Queue update' ?></button>
+</form>
+</td>
+<td>
+<?= $lantern['key_revoked'] ? 'Replacement enabled' : ($lantern['key_hash'] !== null ? 'Enrolled' : ($lantern['legacy_mac_checkin'] ? 'Legacy' : 'Awaiting key')) ?>
+<form method="post" action="admin.php" onsubmit="return confirm('Revoke the current key and enable replacement enrollment?');">
+<input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf) ?>">
+<input type="hidden" name="action" value="reset_enrollment">
+<input type="hidden" name="lantern_id" value="<?= (int)$lantern['id'] ?>">
+<button type="submit" style="margin-top:0">Reset enrollment</button>
 </form>
 </td>
 <?php $prediction = lantern_checkin_prediction($lantern, time()); ?>

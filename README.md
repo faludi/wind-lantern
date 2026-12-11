@@ -13,6 +13,7 @@ A Wi-Fi-connected lantern whose LED flicker responds to local wind conditions. T
 - `night_mode.py` persists the last day/night mode across reboots.
 - `runtime_schedule.py` tracks settings, periodic-work, and time-sync deadlines using MicroPython tick semantics.
 - `fast_update.py` tracks fast polling and persists a pending local activation across reboots.
+- `lantern_auth.py` provisions and rotates the device key; `secure_http.py` verifies HTTPS for enrollment and check-ins.
 - `wind_manager.py` contains the wind/gust simulation shared by firmware and the hardware simulator.
 - `lantern_hardware.py` owns the LED pin mapping, PWM setup, and Wi-Fi setup-button input.
 - `lantern_config.py` defines firmware defaults and normalizes settings from local configuration and the server.
@@ -23,7 +24,7 @@ A Wi-Fi-connected lantern whose LED flicker responds to local wind conditions. T
 - `html/settings_actions.php` validates settings submissions and persists them after the dashboard checks login and CSRF.
 - `html/admin_actions.php` handles administrator account, lantern registration, user update, and firmware-queue actions.
 - `html/wind_data.php` fetches geocoding and current weather data for the dashboard's wind/map view.
-- `html/lantern_checkin.php` identifies an active lantern by its Wi-Fi MAC address and returns its current settings and any queued firmware-update request.
+- `html/lantern_checkin.php` authenticates active lantern check-ins, with a temporary exception for migrated legacy devices. `html/lantern_key.php` handles enrollment.
 
 The settings flow is:
 
@@ -44,7 +45,9 @@ Slider adjustments save automatically after a short pause; a centered spinner ap
 
 The dashboard shows **Waiting for Lantern**, **Applied**, **Failed**, **Check-in overdue**, or **Check-in unknown** for the latest saved settings. Applied means the lantern reported that it applied and saved that revision; outside fast mode, brightness can still take 15 seconds to fade. An overdue check-in is estimated with a 60-second allowance and does not prove the lantern is offline. The status does not confirm that a physical light or weather service is working. Devices running older firmware cannot acknowledge revisions.
 
-The check-in protocol continues to identify devices by MAC address only: someone who knows a MAC address can impersonate a lantern, activate fast mode, or forge an acknowledgment. Use the service only where that risk is acceptable.
+New lanterns require a key. The migration temporarily allows only existing lanterns to check in using their MAC address until their first key is confirmed. An administrator can reset enrollment to revoke a key and permit a replacement. Enrollment uses only the MAC address, so anyone who knows it can claim the key while enrollment is open. Until enrolled, legacy lanterns can still be impersonated.
+
+Authenticated check-ins require verified HTTPS and are restricted to the locally trusted origin. The bundled `lantern_ca.pem` trusts ISRG Root X1 for the default service; certificate verification also requires a working device clock. A failed enrollment, TLS verification, or check-in leaves the lantern using local settings and is retried later. Firmware updates use the separate `ugit` downloader, whose HTTPS verification is not established by this check-in change; a compromised update could still expose a device key.
 
 The last known day/night mode is saved on the device when it changes. After a reboot, the lantern uses that mode and its locally saved brightness until time synchronization succeeds; it then fades to the mode for the current schedule. On a first boot without saved mode, it starts in day mode. Wi-Fi setup status colors remain visible regardless of the saved mode.
 Night mode increases wind-driven flicker intensity by 20%; adjust `NIGHT_FLICKER_MULTIPLIER` in `main.py` to change this.
@@ -53,7 +56,7 @@ The local timezone offset used for night mode is refreshed at startup and after 
 ## Device Setup
 
 1. Install MicroPython on the Pico W and copy the firmware modules from this repository to the device. `main.py` is the startup module.
-2. Copy `secrets-example.py` to `secrets.py` and set `WIFI_SSID` and `WIFI_PASSWORD`. Keep the completed `secrets.py` out of source control.
+2. Copy `secrets-example.py` to `secrets.py` and set `WIFI_SSID` and `WIFI_PASSWORD`. The device adds its key to this file after registration. Keep it out of source control and restrict physical access to it.
 3. To provision Wi-Fi without editing `secrets.py`, hold the setup button low on GP16 while the device starts. Join the `WindLantern-Setup-<last-four-MAC>` access point and submit the network credentials. Select **Refresh List** if your network is not listed. The setup portal is open and times out after ten minutes.
 4. For the multi-lantern dashboard and database setup, follow [testing/setup.md](testing/setup.md).
 
@@ -66,6 +69,7 @@ python3 -m unittest discover -s testing -v
 php testing/test_settings_actions.php
 php testing/test_fast_update.php
 php testing/test_admin_actions.php
+php testing/test_lantern_keys.php
 node testing/test_fast_update_ui.js
 node testing/test_slider_autosave.js
 ```

@@ -72,8 +72,10 @@ function validate_lantern_settings_submission(array $post, array $settingsFields
         if ($field['type'] === 'url') {
             $url = trim($raw);
             $parts = filter_var($url, FILTER_VALIDATE_URL) ? parse_url($url) : false;
-            if ($parts === false || !in_array(strtolower((string)($parts['scheme'] ?? '')), ['http', 'https'], true)) {
-                $fieldErrors[$field['label']] = 'Settings Endpoint must be a valid HTTP or HTTPS URL.';
+            if ($parts === false || strtolower((string)($parts['scheme'] ?? '')) !== 'https'
+                || empty($parts['host']) || empty($parts['path'])
+                || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])) {
+                $fieldErrors[$field['label']] = 'Settings Endpoint must be an HTTPS URL without credentials, query, or fragment.';
                 $settingValues[$key] = null;
             } else {
                 $settingValues[$key] = $url;

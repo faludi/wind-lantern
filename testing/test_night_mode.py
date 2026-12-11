@@ -12,6 +12,19 @@ from runtime_schedule import RuntimeSchedule
 from settings_state import LanternSettings
 
 
+class FakeLanternAuth:
+    def __init__(self, *args):
+        pass
+
+    def ensure_ready(self):
+        return True
+
+
+class FakeWatchdog:
+    def feed(self):
+        pass
+
+
 class NightModeStoreTests(unittest.TestCase):
     def test_missing_and_invalid_state_default_to_day(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -348,7 +361,7 @@ class NightModeStartupTests(unittest.TestCase):
 
                 namespace = {
                     "wdt": Watchdog(), "lantern_clock": Clock(),
-                    "runtime_settings": {"address": "", "settings_update_interval": 15},
+                    "runtime_settings": {"address": "", "settings_update_interval": 15, "settings_endpoint": "settings"},
                     "connect_to_wifi": lambda: True, "get_lantern_mac": lambda: "123",
                     "nature_client": Client(), "time": ticks, "RuntimeSchedule": RuntimeSchedule,
                     "PERIODIC_UPDATE_INTERVAL_MS": 900000, "TIME_SYNC_INTERVAL_MS": 43200000,
@@ -358,6 +371,7 @@ class NightModeStartupTests(unittest.TestCase):
                     "get_settings_url": lambda: "settings", "print": lambda *args: None,
                     "fast_update": type("Fast", (), {"request_id": None, "active": lambda self: False, "restore": lambda self, synced: None})(),
                     "FAST_UPDATE_INTERVAL_MS": 5000,
+                    "LanternAuth": FakeLanternAuth, "secrets": None,
                 }
                 exec(compile(ast.Module(body=functions, type_ignores=[]), str(main_path), "exec"), namespace)
                 with self.assertRaises(EndTest):
@@ -506,6 +520,8 @@ class UpdateSettingsLocationTests(unittest.TestCase):
         runtime_settings = LanternSettings(dict(DEFAULT_SETTINGS, address=initial_address))
         namespace = {
             "fetch_settings": lambda url: {"address": remote_address},
+            "LanternAuth": FakeLanternAuth, "secrets": None, "wdt": FakeWatchdog(),
+            "get_lantern_mac": lambda: "123",
             "get_settings_url": lambda: "settings",
             "runtime_settings": runtime_settings,
             "apply_settings": lambda values: runtime_settings.apply(values),
@@ -565,6 +581,8 @@ class UpdateSettingsLocationTests(unittest.TestCase):
         client = Client()
         namespace = {
             "last_reported_revision": None,
+            "LanternAuth": FakeLanternAuth, "secrets": None, "wdt": FakeWatchdog(),
+            "get_lantern_mac": lambda: "123",
             "fast_update": type("Fast", (), {"request_id": None})(),
             "fetch_settings": lambda url: {"address": "New", "settings_revision": 4},
             "get_settings_url": lambda: "settings",

@@ -117,7 +117,7 @@ $invalid['settings_endpoint'] = 'ftp://example.test/file';
 $result = validate_lantern_settings_submission($invalid, $fields, $lantern, true);
 assert_same('Address cannot be empty.', $result['field_errors']['Address'], 'Address validation');
 assert_same('Lantern Brightness must be between 0 and 100.', $result['field_errors']['Lantern Brightness'], 'Brightness validation');
-assert_same('Settings Endpoint must be a valid HTTP or HTTPS URL.', $result['field_errors']['Settings Endpoint'], 'Endpoint validation');
+assert_same('Settings Endpoint must be an HTTPS URL without credentials, query, or fragment.', $result['field_errors']['Settings Endpoint'], 'Endpoint validation');
 
 $invalid['color_temperature'] = '21';
 $result = validate_lantern_settings_submission($invalid, $fields, $lantern, true);

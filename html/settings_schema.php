@@ -70,7 +70,7 @@ function lantern_settings_schema(): array {
         ],
         'settings_endpoint' => [
             'label' => 'Settings Endpoint',
-            'hint' => 'HTTP or HTTPS URL used to retrieve online settings.',
+            'hint' => 'HTTPS URL on the trusted settings origin.',
             'type' => 'url',
             'default' => 'https://windlantern.wabitronics.com/lantern_checkin.php',
         ],
