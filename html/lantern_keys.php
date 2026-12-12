@@ -28,7 +28,10 @@ function lantern_key_matches(?string $hash, ?string $key): bool {
 
 function lantern_checkin_auth(array $lantern, ?string $key): string {
     if ($key !== null) {
-        if (!lantern_key_matches($lantern['key_hash'], $key)) return 'denied';
+        if (!lantern_key_matches($lantern['key_hash'], $key)) {
+            // After a reset, an unrecognized key is replaced the same way as a revoked one
+            return $lantern['key_hash'] !== null && (int)$lantern['key_download_allowed'] === 1 ? 'revoked' : 'denied';
+        }
         return (int)$lantern['key_revoked'] === 1 ? 'revoked' : 'allowed';
     }
     return (int)$lantern['legacy_mac_checkin'] === 1 && $lantern['key_hash'] === null

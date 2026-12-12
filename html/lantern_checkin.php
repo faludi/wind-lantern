@@ -38,7 +38,7 @@ try {
     }
     $auth = lantern_checkin_auth($lantern, $key);
     if ($auth !== 'allowed') {
-        if ($key === null) lantern_record_keyless_attempt($pdo, $lantern);
+        if ($auth === 'denied') lantern_record_keyless_attempt($pdo, $lantern);
         $pdo->commit();
         http_response_code(403);
         echo json_encode(['error' => $auth === 'revoked' ? 'key_revoked' : 'Unauthorized.']);

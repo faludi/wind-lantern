@@ -139,6 +139,15 @@ class LanternEndpointTests(unittest.TestCase):
         self.assertIsNotNone(warning())
         self.assertEqual(self.request(checkin, key=key)[0], 200)
         self.assertIsNone(warning())
+        self.assertEqual(self.request(checkin, key="0" * 64), (403, {"error": "Unauthorized."}))
+        self.assertIsNotNone(warning())
+        self.assertEqual(self.request(checkin, key=key)[0], 200)
+        self.assertIsNone(warning())
+        self.db.execute("UPDATE lanterns SET key_download_allowed = 1, key_revoked = 1 WHERE id = 1")
+        self.db.commit()
+        self.assertEqual(self.request(checkin, key="0" * 64), (403, {"error": "key_revoked"}))
+        self.db.execute("UPDATE lanterns SET key_download_allowed = 0, key_revoked = 0 WHERE id = 1")
+        self.db.commit()
         self.assertEqual(self.request(checkin)[0], 403)
         self.assertIsNotNone(warning())
         self.assertEqual(self.request(checkin, {"action": "report_settings", "revision": 1, "status": "applied"}, key)[0], 200)
@@ -173,11 +182,11 @@ class LanternEndpointTests(unittest.TestCase):
         request = {"action": "request", "mac": mac}
         key = self.request("/lantern_key.php", request)[1]["key"]
         self.assertEqual(self.request("/lantern_key.php", {"action": "confirm", "mac": mac}, key)[0], 200)
-        self.assertNotIn("Possible lost key", admin_page())
+        self.assertNotIn("Possible key problem", admin_page())
         self.assertEqual(self.request("/lantern_key.php", request)[0], 403)
-        self.assertIn("Possible lost key", admin_page())
+        self.assertIn("Possible key problem", admin_page())
         self.assertEqual(self.request("/lantern_checkin.php?mac=" + mac, key=key)[0], 200)
-        self.assertNotIn("Possible lost key", admin_page())
+        self.assertNotIn("Possible key problem", admin_page())
 
 
 if __name__ == "__main__":

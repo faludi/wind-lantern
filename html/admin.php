@@ -189,7 +189,7 @@ small { color: #645a50; }
 <td>
 <?= $lantern['key_revoked'] ? 'Replacement enabled' : ($lantern['key_hash'] !== null ? 'Enrolled' : ($lantern['legacy_mac_checkin'] ? 'Legacy' : 'Awaiting key')) ?>
 <?php if ($lantern['keyless_attempt_at'] !== null): ?>
-<p class="error">Possible lost key. Verify before resetting!</p>
+<p class="error">Possible key problem: a request with a missing or incorrect key was denied. Verify the lantern before resetting enrollment.</p>
 <?php endif; ?>
 <form method="post" action="admin.php" onsubmit="return confirm('Revoke the current key and enable replacement enrollment?');">
 <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf) ?>">

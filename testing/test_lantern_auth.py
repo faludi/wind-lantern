@@ -59,6 +59,21 @@ class LanternAuthTests(unittest.TestCase):
             self.assertIsNone(self.saved()["LANTERN_KEY"])
             self.assertFalse(self.saved()["LANTERN_KEY_PENDING"])
 
+    def test_malformed_key_is_discarded_and_checkin_sent_without_key(self):
+        self.auth._save("not-a-valid-key", False)
+        url = self.auth.endpoint + "?mac=AABBCCDDEEFF"
+        with patch.object(self.auth, "_request", return_value=(403, {"error": "Unauthorized."})) as request:
+            self.assertEqual(self.auth.checkin("GET", url)[0], 403)
+        self.assertIsNone(request.call_args.args[3])
+        self.assertIsNone(self.saved()["LANTERN_KEY"])
+
+    def test_malformed_pending_key_is_replaced_during_enrollment(self):
+        self.auth._save("bad", True)
+        responses = [(200, {"key": "e" * 64}), (200, {"ok": True})]
+        with patch.object(self.auth, "_request", side_effect=responses):
+            self.assertTrue(self.auth.ensure_ready())
+        self.assertEqual(self.saved()["LANTERN_KEY"], "e" * 64)
+
     def test_pending_revocation_allows_new_request(self):
         self.auth._save("c" * 64, True)
         with patch.object(self.auth, "_request", return_value=(403, {"error": "key_revoked"})):
@@ -113,11 +128,20 @@ class LanternAuthTests(unittest.TestCase):
             self.assertEqual(namespace["fetch_settings"](url), {"address": "test"})
             self.assertEqual(self.saved()["LANTERN_KEY"], "c" * 64)
 
+    def test_rejected_key_stops_quietly_and_is_kept(self):
+        self.auth._save("b" * 64, False)
+        namespace = self.main_functions("fetch_settings")
+        with patch.object(self.auth, "_request", return_value=(403, {"error": "Unauthorized."})) as request:
+            self.assertIsNone(namespace["fetch_settings"](namespace["get_settings_url"]()))
+            self.assertEqual(request.call_count, 1)
+            namespace["sys"].print_exception.assert_not_called()
+            self.assertEqual(self.saved()["LANTERN_KEY"], "b" * 64)
+
     def test_other_failures_still_retry(self):
         self.auth._save("b" * 64, False)
         namespace = self.main_functions("fetch_settings")
         with patch.object(self.auth, "_request", side_effect=[
-            (403, {"error": "Unauthorized."}),
+            (500, {"error": "Service unavailable."}),
             (500, {"error": "Service unavailable."}),
             (200, {"address": "test"}),
         ]) as request:
