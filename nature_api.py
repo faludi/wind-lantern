@@ -11,7 +11,7 @@ import json
 
 __version__ = "0.1.21"
 
-SUCCESS_RESULT_TIMEOUT_MS = 15000
+SUCCESS_RESULT_TIMEOUT_MS = 20000
 
 class WifiProvisioningError(Exception):
     """Base class for Wi-Fi provisioning failures."""
