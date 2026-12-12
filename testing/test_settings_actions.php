@@ -10,6 +10,15 @@ function assert_same($expected, $actual, string $message): void {
     }
 }
 
+$email = settings_update_email(
+    ['owner_username' => 'lantern-owner', 'mac_address' => 'AABBCCDDEEFF'],
+    ['Brightness: 10 -> 20', 'Address: Old -> New']
+);
+assert_same('Wind Lantern Settigns Update - lantern-owner', $email['subject'], 'Settings email subject identifies owner');
+assert_same("Owner: lantern-owner\nLantern: AABBCCDDEEFF\nBrightness: 10 -> 20\nAddress: Old -> New", $email['body'], 'Settings email body identifies owner before lantern');
+$email = settings_update_email(['owner_username' => "owner\r\nname", 'mac_address' => 'AABBCCDDEEFF'], ['Change']);
+assert_same('Wind Lantern Settigns Update - owner  name', $email['subject'], 'Owner cannot introduce email headers');
+
 $fields = lantern_settings_schema();
 $lantern = [
     'address' => 'Current Place',

@@ -7,6 +7,7 @@ import tempfile
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -22,10 +23,17 @@ class LanternEndpointTests(unittest.TestCase):
         shutil.copytree(ROOT / "html", root / "html")
         self.db = sqlite3.connect(root / "test.sqlite")
         self.db.executescript("""
+            CREATE TABLE users (
+                id INTEGER PRIMARY KEY, username TEXT, email TEXT, password_hash TEXT,
+                is_admin INTEGER DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+            INSERT INTO users (id, username, is_admin) VALUES (1, 'admin', 1);
             CREATE TABLE lanterns (
                 id INTEGER PRIMARY KEY, mac_address TEXT UNIQUE, is_active INTEGER DEFAULT 1,
+                user_id INTEGER DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                 legacy_mac_checkin INTEGER DEFAULT 0, key_download_allowed INTEGER DEFAULT 1,
                 key_revoked INTEGER DEFAULT 0, key_hash TEXT, pending_key_nonce TEXT, revoked_pending_nonce TEXT,
+                keyless_attempt_at TEXT,
                 address TEXT DEFAULT 'Test', lantern_brightness INTEGER DEFAULT 100,
                 night_brightness INTEGER DEFAULT 10, night_start INTEGER DEFAULT 22,
                 night_end INTEGER DEFAULT 8, color_temperature INTEGER DEFAULT 0,
@@ -110,6 +118,66 @@ class LanternEndpointTests(unittest.TestCase):
             (403, {"error": "key_revoked"}),
         )
         self.assertEqual(self.request(checkin)[0], 403)
+
+    def test_keyless_attempts_warn_until_authenticated_checkin(self):
+        mac = "AABBCCDDEEFF"
+        checkin = "/lantern_checkin.php?mac=" + mac
+        enrollment = "/lantern_key.php"
+        request = {"action": "request", "mac": mac}
+        confirm = {"action": "confirm", "mac": mac}
+        warning = lambda: self.db.execute(
+            "SELECT keyless_attempt_at FROM lanterns WHERE mac_address = ?", (mac,)
+        ).fetchone()[0]
+
+        self.assertEqual(self.request(checkin)[0], 403)
+        self.assertIsNone(warning())
+        key = self.request(enrollment, request)[1]["key"]
+        self.assertEqual(self.request(enrollment, confirm, key)[0], 200)
+        self.assertEqual(self.request(enrollment, request)[0], 403)
+        self.assertIsNotNone(warning())
+        self.assertEqual(self.request(checkin, key="0" * 64)[0], 403)
+        self.assertIsNotNone(warning())
+        self.assertEqual(self.request(checkin, key=key)[0], 200)
+        self.assertIsNone(warning())
+        self.assertEqual(self.request(checkin)[0], 403)
+        self.assertIsNotNone(warning())
+        self.assertEqual(self.request(checkin, {"action": "report_settings", "revision": 1, "status": "applied"}, key)[0], 200)
+        self.assertIsNone(warning())
+
+    def test_admin_displays_keyless_warning(self):
+        password_hash = subprocess.check_output(
+            ["php", "-r", "echo password_hash('test-password', PASSWORD_DEFAULT);"], text=True
+        )
+        self.db.execute("UPDATE users SET password_hash = ? WHERE id = 1", (password_hash,))
+        self.db.commit()
+
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        login = urllib.request.Request(
+            self.base + "/index.php",
+            data=urllib.parse.urlencode({"username": "admin", "password": "test-password"}).encode(),
+        )
+        with self.assertRaises(urllib.error.HTTPError) as redirect:
+            urllib.request.build_opener(NoRedirect).open(login, timeout=5)
+        self.assertEqual(redirect.exception.code, 302)
+        cookie = redirect.exception.headers["Set-Cookie"].split(";", 1)[0]
+
+        def admin_page():
+            request = urllib.request.Request(self.base + "/admin.php", headers={"Cookie": cookie})
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return response.read().decode()
+
+        mac = "AABBCCDDEEFF"
+        request = {"action": "request", "mac": mac}
+        key = self.request("/lantern_key.php", request)[1]["key"]
+        self.assertEqual(self.request("/lantern_key.php", {"action": "confirm", "mac": mac}, key)[0], 200)
+        self.assertNotIn("Possible lost key", admin_page())
+        self.assertEqual(self.request("/lantern_key.php", request)[0], 403)
+        self.assertIn("Possible lost key", admin_page())
+        self.assertEqual(self.request("/lantern_checkin.php?mac=" + mac, key=key)[0], 200)
+        self.assertNotIn("Possible lost key", admin_page())
 
 
 if __name__ == "__main__":

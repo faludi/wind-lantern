@@ -44,11 +44,19 @@ function lantern_lock(PDO $pdo, string $mac): ?array {
     return $lantern === false ? null : $lantern;
 }
 
+function lantern_record_keyless_attempt(PDO $pdo, array $lantern): void {
+    if ($lantern['key_hash'] === null || (int)$lantern['key_download_allowed'] === 1
+        || (int)$lantern['key_revoked'] === 1) return;
+    $statement = $pdo->prepare('UPDATE lanterns SET keyless_attempt_at = CURRENT_TIMESTAMP WHERE mac_address = :mac');
+    $statement->execute(['mac' => $lantern['mac_address']]);
+}
+
 function lantern_request_key(PDO $pdo, string $mac, string $secret): ?string {
     $pdo->beginTransaction();
     try {
         $lantern = lantern_lock($pdo, $mac);
         if ($lantern === null || (int)$lantern['key_download_allowed'] !== 1) {
+            if ($lantern !== null) lantern_record_keyless_attempt($pdo, $lantern);
             $pdo->commit();
             return null;
         }
@@ -77,12 +85,16 @@ function lantern_confirm_key(PDO $pdo, string $mac, string $key, string $secret)
                 && hash_equals(lantern_pending_key($mac, $lantern['pending_key_nonce'], $secret), $key)) {
                 $statement = $pdo->prepare(
                     'UPDATE lanterns SET key_hash = :hash, pending_key_nonce = NULL, revoked_pending_nonce = NULL, key_download_allowed = 0, ' .
-                    'key_revoked = 0, legacy_mac_checkin = 0 WHERE mac_address = :mac'
+                    'key_revoked = 0, legacy_mac_checkin = 0, keyless_attempt_at = NULL WHERE mac_address = :mac'
                 );
                 $statement->execute(['hash' => hash('sha256', $key), 'mac' => $mac]);
                 $confirmed = 'confirmed';
             } elseif (lantern_key_matches($lantern['key_hash'], $key)) {
                 $confirmed = (int)$lantern['key_revoked'] === 0 ? 'confirmed' : 'revoked';
+                if ($confirmed === 'confirmed' && $lantern['keyless_attempt_at'] !== null) {
+                    $statement = $pdo->prepare('UPDATE lanterns SET keyless_attempt_at = NULL WHERE mac_address = :mac');
+                    $statement->execute(['mac' => $mac]);
+                }
             } elseif ($lantern['revoked_pending_nonce'] !== null
                 && hash_equals(lantern_pending_key($mac, $lantern['revoked_pending_nonce'], $secret), $key)) {
                 $confirmed = 'revoked';

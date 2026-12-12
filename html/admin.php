@@ -54,7 +54,7 @@ try {
     if ($hasUsers) {
         $users = $pdo->query('SELECT id, username, email, is_admin, created_at FROM users ORDER BY is_admin DESC, id')->fetchAll();
         $lanterns = $pdo->query(
-            'SELECT lanterns.id, lanterns.mac_address, lanterns.user_id, lanterns.address, lanterns.created_at, lanterns.update_firmware, lanterns.firmware_version, lanterns.last_checkin, lanterns.last_poll_seconds, lanterns.settings_update_interval, lanterns.fast_update_until, lanterns.key_hash, lanterns.key_download_allowed, lanterns.legacy_mac_checkin, lanterns.key_revoked, users.username AS owner_username
+            'SELECT lanterns.id, lanterns.mac_address, lanterns.user_id, lanterns.address, lanterns.created_at, lanterns.update_firmware, lanterns.firmware_version, lanterns.last_checkin, lanterns.last_poll_seconds, lanterns.settings_update_interval, lanterns.fast_update_until, lanterns.key_hash, lanterns.key_download_allowed, lanterns.legacy_mac_checkin, lanterns.key_revoked, lanterns.keyless_attempt_at, users.username AS owner_username
              FROM lanterns JOIN users ON users.id = lanterns.user_id ORDER BY lanterns.id'
         )->fetchAll();
         $selectedUserId = filter_var($_GET['user'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -88,6 +88,7 @@ $csrf = csrf_token();
 <title>Wind Lantern Administration</title>
 <style>
 body { font-family: system-ui, sans-serif; max-width: 720px; margin: 3rem auto; padding: 0 1rem; color: #302a24; background: #eee7db; }
+body.admin-listing { max-width: 1200px; }
 main { background: #fffaf1; padding: 2rem; border: 1px solid #cbbda8; border-radius: 8px; }
 label { display: block; margin-top: 1rem; font-weight: 600; }
 input { width: 100%; box-sizing: border-box; padding: .7rem; margin-top: .35rem; }
@@ -97,12 +98,17 @@ button { margin-top: 1.25rem; padding: .7rem 1rem; cursor: pointer; }
 a { color: #155d70; }
 table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
 th, td { padding: .75rem 0; border-bottom: 1px solid #cbbda8; text-align: left; vertical-align: top; }
+.lantern-table-container { overflow-x: auto; }
+.lantern-table { min-width: 900px; }
+.lantern-table th, .lantern-table td { padding-right: 1rem; }
+.lantern-table th:last-child, .lantern-table td:last-child { padding-right: 0; }
+.lantern-table td:nth-child(2) { overflow-wrap: anywhere; }
 small { color: #645a50; }
 .admin-nav { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 .admin-nav p, .admin-nav button { margin: 0; }
 </style>
 </head>
-<body>
+<body<?= $hasUsers && !$selectedUser && !$showLanternCreation ? ' class="admin-listing"' : '' ?>>
 <main>
 <h1>Wind Lantern Administration</h1>
 <?php foreach ($errors as $error): ?><p class="error"><?= htmlspecialchars($error) ?></p><?php endforeach; ?>
@@ -158,30 +164,12 @@ small { color: #645a50; }
 </form>
 <?php else: ?>
 <p><a href="admin.php?create_lantern=1">Add a wind lantern</a></p>
-<h2>Users</h2>
-<?php if (!$users): ?>
-<p>No users found.</p>
-<?php else: ?>
-<table>
-<thead><tr><th>User</th><th>Email</th><th>Role</th><th>Created</th></tr></thead>
-<tbody>
-<?php foreach ($users as $user): ?>
-<tr>
-<td><a href="admin.php?user=<?= (int)$user['id'] ?>"><?= htmlspecialchars($user['username']) ?></a></td>
-<td><?= htmlspecialchars((string)($user['email'] ?? '')) ?></td>
-<td><?= $user['is_admin'] ? 'Superuser' : 'Lantern owner' ?></td>
-<td><?= htmlspecialchars($user['created_at']) ?></td>
-</tr>
-<?php endforeach; ?>
-</tbody>
-</table>
-<?php endif; ?>
-
 <h2>Lanterns</h2>
 <?php if (!$lanterns): ?>
 <p>No lanterns found.</p>
 <?php else: ?>
-<table>
+<div class="lantern-table-container" role="region" aria-label="Lanterns" tabindex="0">
+<table class="lantern-table">
 <thead><tr><th>MAC address</th><th>Owner</th><th>Firmware</th><th>Firmware update</th><th>Key enrollment</th><th>Next check-in</th></tr></thead>
 <tbody>
 <?php foreach ($lanterns as $lantern): ?>
@@ -200,6 +188,9 @@ small { color: #645a50; }
 </td>
 <td>
 <?= $lantern['key_revoked'] ? 'Replacement enabled' : ($lantern['key_hash'] !== null ? 'Enrolled' : ($lantern['legacy_mac_checkin'] ? 'Legacy' : 'Awaiting key')) ?>
+<?php if ($lantern['keyless_attempt_at'] !== null): ?>
+<p class="error">Possible lost key. Verify before resetting!</p>
+<?php endif; ?>
 <form method="post" action="admin.php" onsubmit="return confirm('Revoke the current key and enable replacement enrollment?');">
 <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf) ?>">
 <input type="hidden" name="action" value="reset_enrollment">
@@ -215,6 +206,26 @@ small { color: #645a50; }
 <?php else: ?>
 <td>Time uncertain</td>
 <?php endif; ?>
+</tr>
+<?php endforeach; ?>
+</tbody>
+</table>
+</div>
+<?php endif; ?>
+
+<h2>Users</h2>
+<?php if (!$users): ?>
+<p>No users found.</p>
+<?php else: ?>
+<table>
+<thead><tr><th>User</th><th>Email</th><th>Role</th><th>Created</th></tr></thead>
+<tbody>
+<?php foreach ($users as $user): ?>
+<tr>
+<td><a href="admin.php?user=<?= (int)$user['id'] ?>"><?= htmlspecialchars($user['username']) ?></a></td>
+<td><?= htmlspecialchars((string)($user['email'] ?? '')) ?></td>
+<td><?= $user['is_admin'] ? 'Superuser' : 'Lantern owner' ?></td>
+<td><?= htmlspecialchars($user['created_at']) ?></td>
 </tr>
 <?php endforeach; ?>
 </tbody>

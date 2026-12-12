@@ -3,6 +3,14 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/db.php';
 
+function settings_update_email(array $lantern, array $changes): array {
+    $owner = str_replace(["\r", "\n"], ' ', $lantern['owner_username']);
+    return [
+        'subject' => "Wind Lantern Settigns Update - $owner",
+        'body' => "Owner: $owner\nLantern: {$lantern['mac_address']}\n" . implode("\n", $changes),
+    ];
+}
+
 function validate_autosave_submission(array $values, array $settingsFields, array $autosaveFields): array {
     $errors = [];
     $validated = [];

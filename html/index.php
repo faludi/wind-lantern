@@ -72,7 +72,7 @@ try {
         if ($currentUser['is_admin']) {
             $statement = $pdo->query("SELECT lanterns.*, users.username AS owner_username FROM lanterns JOIN users ON users.id = lanterns.user_id ORDER BY lanterns.id");
         } else {
-            $statement = $pdo->prepare("SELECT $settingsColumns FROM lanterns WHERE user_id = :user_id ORDER BY id");
+            $statement = $pdo->prepare("SELECT $settingsColumns, (SELECT username FROM users WHERE id = lanterns.user_id) AS owner_username FROM lanterns WHERE user_id = :user_id ORDER BY id");
             $statement->execute(['user_id' => $currentUser['id']]);
         }
         $lanterns = $statement->fetchAll();
@@ -152,10 +152,11 @@ try {
                 $updated = $statement->fetch();
                 if (!$updated) throw new RuntimeException('Lantern not found after saving.');
                 if ($changes) {
+                    $email = settings_update_email($lantern, $changes);
                     @mail(
                         'rob@faludi.com',
-                        'Wind Lantern Settings Update',
-                        "Lantern: {$lantern['mac_address']}\n" . implode("\n", $changes),
+                        $email['subject'],
+                        $email['body'],
                         'From: rob@faludi.com'
                     );
                 }
@@ -193,10 +194,11 @@ try {
                     $lantern = $persisted['lantern'];
                     $successMessage = 'Settings updated successfully.';
                     if ($persisted['changes']) {
+                        $email = settings_update_email($lantern, $persisted['changes']);
                         @mail(
                             'rob@faludi.com',
-                            'Wind Lantern Settings Update',
-                            "Lantern: {$lantern['mac_address']}\n" . implode("\n", $persisted['changes']),
+                            $email['subject'],
+                            $email['body'],
                             'From: rob@faludi.com'
                         );
                     }

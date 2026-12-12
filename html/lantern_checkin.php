@@ -38,10 +38,15 @@ try {
     }
     $auth = lantern_checkin_auth($lantern, $key);
     if ($auth !== 'allowed') {
+        if ($key === null) lantern_record_keyless_attempt($pdo, $lantern);
         $pdo->commit();
         http_response_code(403);
         echo json_encode(['error' => $auth === 'revoked' ? 'key_revoked' : 'Unauthorized.']);
         exit;
+    }
+    if ($key !== null && $lantern['keyless_attempt_at'] !== null) {
+        $statement = $pdo->prepare('UPDATE lanterns SET keyless_attempt_at = NULL WHERE mac_address = :mac');
+        $statement->execute(['mac' => $mac]);
     }
 
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {

@@ -96,7 +96,7 @@ function handle_admin_post(PDO $pdo, bool $hasUsers, array $post): array {
             $statement = $pdo->prepare(
                 'UPDATE lanterns SET key_download_allowed = 1, ' .
                 'revoked_pending_nonce = COALESCE(pending_key_nonce, revoked_pending_nonce), pending_key_nonce = NULL, ' .
-                'key_revoked = CASE WHEN key_hash IS NULL THEN 0 ELSE 1 END WHERE id = :id'
+                'key_revoked = CASE WHEN key_hash IS NULL THEN 0 ELSE 1 END, keyless_attempt_at = NULL WHERE id = :id'
             );
             $statement->execute(['id' => $lanternId]);
             if ($statement->rowCount() === 0) {

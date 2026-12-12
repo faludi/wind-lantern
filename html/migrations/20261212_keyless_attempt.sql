@@ -1,0 +1,2 @@
+ALTER TABLE lanterns
+    ADD COLUMN keyless_attempt_at TIMESTAMP NULL DEFAULT NULL;
