@@ -187,16 +187,16 @@ small { color: #645a50; }
 </form>
 </td>
 <td>
-<?= $lantern['key_revoked'] ? 'Replacement enabled' : ($lantern['key_hash'] !== null ? 'Enrolled' : ($lantern['legacy_mac_checkin'] ? 'Legacy' : 'Awaiting key')) ?>
-<?php if ($lantern['keyless_attempt_at'] !== null): ?>
-<p class="error">Possible key problem: a request with a missing or incorrect key was denied. Verify the lantern before resetting enrollment.</p>
-<?php endif; ?>
 <form method="post" action="admin.php" onsubmit="return confirm('Revoke the current key and enable replacement enrollment?');">
 <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf) ?>">
 <input type="hidden" name="action" value="reset_enrollment">
 <input type="hidden" name="lantern_id" value="<?= (int)$lantern['id'] ?>">
 <button type="submit" style="margin-top:0">Reset enrollment</button>
 </form>
+<?= $lantern['key_revoked'] ? 'Replacement enabled' : ($lantern['key_hash'] !== null ? 'Enrolled' : ($lantern['legacy_mac_checkin'] ? 'Legacy' : 'Awaiting key')) ?>
+<?php if ($lantern['keyless_attempt_at'] !== null): ?>
+<p class="error">Possible key problem: a request with a missing or incorrect key was denied. Verify the lantern before resetting enrollment.</p>
+<?php endif; ?>
 </td>
 <?php $prediction = lantern_checkin_prediction($lantern, time()); ?>
 <?php if ($prediction['kind'] === 'expected' || $prediction['kind'] === 'possible'): ?>
