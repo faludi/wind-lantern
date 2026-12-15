@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/settings_schema.php';
 require_once __DIR__ . '/settings_actions.php';
+require_once __DIR__ . '/settings_mail.php';
 require_once __DIR__ . '/wind_data.php';
 require_once __DIR__ . '/fast_update.php';
 
@@ -152,13 +153,7 @@ try {
                 $updated = $statement->fetch();
                 if (!$updated) throw new RuntimeException('Lantern not found after saving.');
                 if ($changes) {
-                    $email = settings_update_email($lantern, $changes);
-                    @mail(
-                        'rob@faludi.com',
-                        $email['subject'],
-                        $email['body'],
-                        'From: rob@faludi.com'
-                    );
+                    notify_settings_update($lantern, $changes);
                 }
                 echo json_encode([
                     'settings_revision' => (int)$updated['settings_revision'],
@@ -194,13 +189,7 @@ try {
                     $lantern = $persisted['lantern'];
                     $successMessage = 'Settings updated successfully.';
                     if ($persisted['changes']) {
-                        $email = settings_update_email($lantern, $persisted['changes']);
-                        @mail(
-                            'rob@faludi.com',
-                            $email['subject'],
-                            $email['body'],
-                            'From: rob@faludi.com'
-                        );
+                        notify_settings_update($lantern, $persisted['changes']);
                     }
                 } else {
                     $errors = array_values($fieldErrors);

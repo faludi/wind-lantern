@@ -12,6 +12,7 @@ fast_update_state.json.tmp
 __pycache__/
 *.pyc
 wind_lantern_db_config.php
+wind_lantern_mail_config.php
 !testing/
 testing/*
 !testing/setup.md

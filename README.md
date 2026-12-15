@@ -67,6 +67,7 @@ The host test suite requires Python 3 and PHP CLI for cross-layer settings check
 ```sh
 python3 -m unittest discover -s testing -v
 php testing/test_settings_actions.php
+php testing/test_settings_mail.php
 php testing/test_fast_update.php
 php testing/test_admin_actions.php
 php testing/test_lantern_keys.php
