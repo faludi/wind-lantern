@@ -2,13 +2,52 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/settings_log.php';
 
-function settings_update_email(array $lantern, array $changes): array {
-    $owner = str_replace(["\r", "\n"], ' ', $lantern['owner_username']);
-    return [
-        'subject' => "Wind Lantern Settigns Update - $owner",
-        'body' => "Owner: $owner\nLantern: {$lantern['mac_address']}\n" . implode("\n", $changes),
-    ];
+function settings_changes(array $lantern, array $values, array $fields): array {
+    $changes = [];
+    foreach ($values as $key => $value) {
+        $type = $fields[$key]['type'];
+        $changed = $type === 'float' ? (float)$value !== (float)$lantern[$key]
+            : ($type === 'int' ? (int)$value !== (int)$lantern[$key] : (string)$value !== (string)$lantern[$key]);
+        if ($changed) {
+            $changes[] = ['key' => $key, 'setting' => $fields[$key]['label'], 'old_value' => $lantern[$key], 'new_value' => $value];
+        }
+    }
+    return $changes;
+}
+
+function save_logged_settings(PDO $pdo, int $lanternId, callable $save, array $fields, string $logDirectory): array {
+    $pdo->beginTransaction();
+    try {
+        $sql = 'SELECT lanterns.*, users.username AS owner_username FROM lanterns JOIN users ON users.id = lanterns.user_id WHERE lanterns.id = :id';
+        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') $sql .= ' FOR UPDATE';
+        $statement = $pdo->prepare($sql);
+        $statement->execute(['id' => $lanternId]);
+        $lantern = $statement->fetch(PDO::FETCH_ASSOC);
+        if (!$lantern) throw new RuntimeException('Lantern not found while saving settings.');
+        $result = $save($lantern);
+        if ($result['changes']) {
+            $statement = $pdo->prepare('SELECT * FROM lanterns WHERE id = :id');
+            $statement->execute(['id' => $lanternId]);
+            $updated = $statement->fetch(PDO::FETCH_ASSOC);
+            if (!$updated) throw new RuntimeException('Lantern not found after saving settings.');
+            $values = [];
+            foreach ($result['changes'] as $change) $values[$change['key']] = $updated[$change['key']];
+            $result['changes'] = settings_changes($lantern, $values, $fields);
+        }
+        if ($result['changes']) {
+            append_settings_log($logDirectory, $lantern, $result['changes'], null, static function () use ($pdo): void {
+                $pdo->commit();
+            });
+        } else {
+            $pdo->commit();
+        }
+        return $result;
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $error;
+    }
 }
 
 function validate_autosave_submission(array $values, array $settingsFields, array $autosaveFields): array {
@@ -105,22 +144,7 @@ function validate_lantern_settings_submission(array $post, array $settingsFields
 }
 
 function persist_lantern_settings(PDO $pdo, array $lantern, string $address, array $settingValues, array $settingsFields): array {
-    $changes = [];
-    if ($address !== (string)$lantern['address']) {
-        $changes[] = "Address: {$lantern['address']} -> $address";
-    }
-    foreach ($settingValues as $key => $value) {
-        if ($settingsFields[$key]['type'] === 'url') {
-            $hasChanged = $value !== (string)$lantern[$key];
-        } elseif ($settingsFields[$key]['type'] === 'float') {
-            $hasChanged = (float)$value !== (float)$lantern[$key];
-        } else {
-            $hasChanged = (int)$value !== (int)$lantern[$key];
-        }
-        if ($hasChanged) {
-            $changes[] = "{$settingsFields[$key]['label']}: {$lantern[$key]} -> $value";
-        }
-    }
+    $changes = settings_changes($lantern, array_merge(['address' => $address], $settingValues), $settingsFields);
 
     $statement = $pdo->prepare(
         'UPDATE lanterns SET address = :address, settings_endpoint = :settings_endpoint,

@@ -13,6 +13,7 @@ __pycache__/
 *.pyc
 wind_lantern_db_config.php
 wind_lantern_mail_config.php
+settings-change-logs/
 !testing/
 testing/*
 !testing/setup.md

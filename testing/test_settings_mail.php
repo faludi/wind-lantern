@@ -17,10 +17,12 @@ namespace PHPMailer\PHPMailer {
         public bool $sendResult = true;
         public array $from = [];
         public array $recipients = [];
+        public array $attachments = [];
 
         public function isSMTP(): void { $this->smtp = true; }
         public function setFrom(string $address, string $name): void { $this->from = [$address, $name]; }
         public function addAddress(string $address): void { $this->recipients[] = $address; }
+        public function addAttachment(string $path, string $name): void { $this->attachments[] = [$path, $name]; }
         public function send(): bool { $this->sent = true; return $this->sendResult; }
     }
 }
@@ -36,8 +38,8 @@ namespace {
         'username' => 'test-user',
         'password' => 'test-password',
     ];
-    $email = ['subject' => 'Settings update', 'body' => "Owner: Test\nBrightness: 10 -> 20"];
-    send_settings_update_email($mail, $config, $email);
+    $path = '/private/settings-2026-12-19.jsonl';
+    send_settings_log_email($mail, $config, $path, '2026-12-19');
 
     if (!$mail->smtp || !$mail->SMTPAuth || !$mail->sent
         || $mail->Host !== $config['host'] || $mail->Port !== $config['port']
@@ -45,19 +47,52 @@ namespace {
         || $mail->Username !== $config['username'] || $mail->Password !== $config['password']
         || $mail->from !== ['windlantern@faludi.com', 'Wind Lantern']
         || $mail->recipients !== ['rob@faludi.com']
-        || $mail->CharSet !== 'UTF-8' || $mail->Subject !== $email['subject']
-        || $mail->Body !== $email['body']) {
-        throw new \RuntimeException('Settings notification was not configured correctly.');
+        || $mail->CharSet !== 'UTF-8' || $mail->Subject !== 'Wind Lantern settings log - 2026-12-19'
+        || $mail->Body !== 'Attached is the settings change log for 2026-12-19 (Eastern Time).'
+        || $mail->attachments !== [[$path, basename($path)]]) {
+        throw new \RuntimeException('Settings log email was not configured correctly.');
     }
 
     $mail->sendResult = false;
     try {
-        send_settings_update_email($mail, $config, $email);
+        send_settings_log_email($mail, $config, $path, '2026-12-19');
         throw new \RuntimeException('A mail delivery failure must be reported.');
     } catch (\RuntimeException $error) {
-        if ($error->getMessage() !== 'PHPMailer did not send the settings notification.') {
+        if ($error->getMessage() !== 'PHPMailer did not send the settings log.') {
             throw $error;
         }
+    }
+
+    $dir = sys_get_temp_dir() . '/wind-lantern-digest-' . bin2hex(random_bytes(8));
+    mkdir($dir, 0700);
+    try {
+        file_put_contents("$dir/settings-2026-03-07.jsonl", "old\n");
+        file_put_contents("$dir/settings-2026-03-08.jsonl", "today\n");
+        $now = new \DateTimeImmutable('2026-03-08T13:00:00+00:00');
+        $sent = [];
+        $send = function (string $path, string $date) use (&$sent): void { $sent[] = [$path, $date]; };
+        email_pending_settings_logs($dir, $now, $send);
+        email_pending_settings_logs($dir, $now, $send);
+        if ($sent !== [["$dir/settings-2026-03-07.jsonl", '2026-03-07']]) {
+            throw new \RuntimeException('Digest must send only unsent completed Eastern days.');
+        }
+        try {
+            email_pending_settings_logs($dir, new \DateTimeImmutable('2026-03-09T13:00:00+00:00'), function (): void {
+                throw new \RuntimeException('delivery failed');
+            });
+            throw new \RuntimeException('A failed digest must be reported.');
+        } catch (\RuntimeException $error) {
+            if ($error->getMessage() !== 'delivery failed') throw $error;
+        }
+        email_pending_settings_logs($dir, new \DateTimeImmutable('2026-03-09T13:00:00+00:00'), $send);
+        if (count($sent) !== 2 || $sent[1][1] !== '2026-03-08') {
+            throw new \RuntimeException('A failed digest must be retried.');
+        }
+    } finally {
+        foreach (['settings-2026-03-07.jsonl', 'settings-2026-03-07.jsonl.sent', 'settings-2026-03-08.jsonl', 'settings-2026-03-08.jsonl.sent', '.digest.lock'] as $name) {
+            if (file_exists("$dir/$name")) unlink("$dir/$name");
+        }
+        rmdir($dir);
     }
     echo "Settings mail tests passed.\n";
 }

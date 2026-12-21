@@ -3,7 +3,6 @@ declare(strict_types=1);
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/settings_schema.php';
 require_once __DIR__ . '/settings_actions.php';
-require_once __DIR__ . '/settings_mail.php';
 require_once __DIR__ . '/wind_data.php';
 require_once __DIR__ . '/fast_update.php';
 
@@ -141,20 +140,15 @@ try {
                     echo json_encode(['error' => implode(' ', $validation['errors'])]);
                     exit;
                 }
-                $changes = [];
-                foreach ($validation['values'] as $key => $value) {
-                    if ((float)$value !== (float)$lantern[$key]) {
-                        $changes[] = "{$settingsFields[$key]['label']}: {$lantern[$key]} -> $value";
-                    }
-                }
-                persist_autosaved_settings($pdo, (int)$lantern['id'], $validation['values'], $autosaveFields);
+                save_logged_settings($pdo, (int)$lantern['id'], function (array $current) use ($pdo, $validation, $autosaveFields, $settingsFields): array {
+                    $changes = settings_changes($current, $validation['values'], $settingsFields);
+                    persist_autosaved_settings($pdo, (int)$current['id'], $validation['values'], $autosaveFields);
+                    return ['changes' => $changes];
+                }, $settingsFields, settings_log_directory());
                 $statement = $pdo->prepare('SELECT settings_revision, reported_revision, reported_status, last_checkin, last_poll_seconds, settings_update_interval, fast_update_until FROM lanterns WHERE id = :id');
                 $statement->execute(['id' => $lantern['id']]);
                 $updated = $statement->fetch();
                 if (!$updated) throw new RuntimeException('Lantern not found after saving.');
-                if ($changes) {
-                    notify_settings_update($lantern, $changes);
-                }
                 echo json_encode([
                     'settings_revision' => (int)$updated['settings_revision'],
                     'status' => lantern_update_status($updated, time()),
@@ -185,12 +179,12 @@ try {
                 $fieldErrors = $validation['field_errors'];
 
                 if (!$fieldErrors) {
-                    $persisted = persist_lantern_settings($pdo, $lantern, $address, $settingValues, $settingsFields);
+                    $persisted = save_logged_settings($pdo, (int)$lantern['id'], function (array $current) use ($pdo, $address, $settingValues, $settingsFields, $currentUser): array {
+                        if (!$currentUser['is_admin']) $settingValues['settings_endpoint'] = $current['settings_endpoint'];
+                        return persist_lantern_settings($pdo, $current, $address, $settingValues, $settingsFields);
+                    }, $settingsFields, settings_log_directory());
                     $lantern = $persisted['lantern'];
                     $successMessage = 'Settings updated successfully.';
-                    if ($persisted['changes']) {
-                        notify_settings_update($lantern, $persisted['changes']);
-                    }
                 } else {
                     $errors = array_values($fieldErrors);
                 }
@@ -198,15 +192,20 @@ try {
         }
     }
 } catch (Throwable $error) {
+    error_log('Dashboard request failed: ' . $error->getMessage());
     if (($_POST['ajax'] ?? '') === '1') {
         http_response_code(500);
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode(['error' => ($_POST['action'] ?? '') === 'autosave_settings'
-            ? 'Unable to save settings. Please try again.'
+            ? ($error instanceof SettingsLogException
+                ? 'Unable to write the settings change log. Please contact the administrator.'
+                : 'Unable to save settings. Please try again.')
             : 'Unable to update fast mode.']);
         exit;
     }
-    $errors[] = 'The database is unavailable. Please try again later.';
+    $errors[] = $error instanceof SettingsLogException
+        ? 'Unable to write the settings change log. Please contact the administrator.'
+        : 'Unable to save or load settings. Please try again later.';
 }
 
 $csrf_token = csrf_token();
