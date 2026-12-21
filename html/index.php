@@ -829,6 +829,21 @@ body {
     font-size: 0.9rem;
     color: #4a4337;
 }
+.wind-unit {
+    appearance: none;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: #3e697d;
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+    width: 4.5em;
+}
+.wind-unit:focus-visible {
+    outline: 2px solid #3e697d;
+    outline-offset: 2px;
+}
 .row {
     margin: 4px 0;
 }
@@ -1256,14 +1271,20 @@ body {
                             <span class="label">Longitude</span>
                             <span class="value"><?= htmlspecialchars((string)$windResult['lon']) ?></span>
                         </div>
-                        <div class="row">
-                            <span class="label">Wind Speed</span>
-                            <span class="value"><?= $windResult['ws_mph'] ?> mph</span>
-                        </div>
-                        <div class="row">
-                            <span class="label">Wind Gusts</span>
-                            <span class="value"><?= $windResult['wg_mph'] ?> mph</span>
-                        </div>
+                        <?php foreach (['Wind Speed' => 'ws', 'Wind Gusts' => 'wg'] as $label => $prefix): ?>
+                            <div class="row">
+                                <span class="label"><?= $label ?></span>
+                                <span class="value">
+                                    <span data-wind-kph="<?= htmlspecialchars((string)$windResult[$prefix . '_kmh'], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars((string)$windResult[$prefix . '_mph'], ENT_QUOTES, 'UTF-8') ?></span>
+                                    <select class="wind-unit" data-wind-unit aria-label="<?= $label ?> units" disabled>
+                                        <option value="mph">mph</option>
+                                        <option value="kph">kph</option>
+                                        <option value="knots">knots</option>
+                                        <option value="m/s">m/s</option>
+                                    </select>
+                                </span>
+                            </div>
+                        <?php endforeach; ?>
 
                         <div class="btn-row" style="margin-top:10px;">
                             <button class="btn btn-refresh" type="button" onclick="window.location.href='index.php'">
@@ -1336,6 +1357,37 @@ body {
     </svg>
 </div>
 <script>
+const windUnits = document.querySelectorAll('[data-wind-unit]');
+if (windUnits.length) {
+    const factors = {mph: 0.62137119, kph: 1, knots: 1 / 1.852, 'm/s': 1 / 3.6};
+    const readings = document.querySelectorAll('[data-wind-kph]');
+    const setWindUnit = (unit) => {
+        if (!Object.prototype.hasOwnProperty.call(factors, unit)) return;
+        readings.forEach((reading) => {
+            reading.textContent = String(Math.round(Number(reading.dataset.windKph) * factors[unit] * 100) / 100);
+        });
+        windUnits.forEach((select) => { select.value = unit; });
+    };
+    let savedUnit = 'mph';
+    try {
+        savedUnit = window.localStorage.getItem('wind-lantern-wind-unit') || 'mph';
+    } catch (error) {
+        console.error('Unable to read wind unit preference:', error);
+    }
+    setWindUnit(savedUnit);
+    windUnits.forEach((select) => {
+        select.disabled = false;
+        select.addEventListener('change', () => {
+            setWindUnit(select.value);
+            try {
+                window.localStorage.setItem('wind-lantern-wind-unit', select.value);
+            } catch (error) {
+                console.error('Unable to save wind unit preference:', error);
+            }
+        });
+    });
+}
+
 const fastForm = document.querySelector('.fast-update-form');
 const fastSwitch = document.getElementById('fast-update-switch');
 if (fastForm && fastSwitch) {

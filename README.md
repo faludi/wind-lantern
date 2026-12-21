@@ -41,6 +41,8 @@ The active expiry is saved locally as well as on the server, so fast polling res
 
 The dashboard switch can also enable or disable fast mode. Remote activation expires two hours after it is switched on, even if the lantern has not yet checked in. The dashboard and admin page estimate the next check-in from the last recorded settings request and the interval selected by the server for that request, not from an actual device deadline or confirmation that the response arrived. After fast mode expires or is disabled, an overdue fast check-in may instead be followed by regular polling; the regular-interval time is shown as a possibility, not a guarantee. A disconnected lantern may not enter fast mode before it expires. Disable takes effect on the next check-in. Change `FAST_UPDATE_INTERVAL_MS` in `fast_update.py` and `FAST_UPDATE_DURATION_SECONDS` in `html/fast_update.php` to adjust the polling interval and duration.
 
+Select the unit next to either wind reading to display both wind speed and gusts in mph, kph, knots, or m/s. The preference is saved in the current browser and does not change lantern behavior.
+
 Slider adjustments save automatically after a short pause; a centered spinner appears until saving completes. Errors remain visible with a retry option. Other fields still require **Update Settings**, and endpoint and default-setting confirmations remain in place. Auto-save does not make the lantern check in sooner unless fast update mode is active. In fast mode, changes to the current day or night brightness take effect without a fade once received.
 
 Dashboard settings changes are recorded in private daily logs rather than emailed individually. A scheduled job emails each completed Eastern calendar day's log at 9 a.m. Eastern; see [web deployment](testing/setup.md#web-deployment) for setup.
@@ -75,6 +77,7 @@ php testing/test_admin_actions.php
 php testing/test_lantern_keys.php
 node testing/test_fast_update_ui.js
 node testing/test_slider_autosave.js
+node testing/test_wind_units.js
 ```
 
 The hardware simulator in `testing/lantern_test.py` requires a MicroPython environment and the lantern hardware connected. The host test suite does not require a Pico.
