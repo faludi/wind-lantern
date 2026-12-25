@@ -75,6 +75,7 @@ php testing/test_settings_mail.php
 php testing/test_fast_update.php
 php testing/test_admin_actions.php
 php testing/test_lantern_keys.php
+php testing/test_wind_data.php
 node testing/test_fast_update_ui.js
 node testing/test_slider_autosave.js
 node testing/test_wind_units.js
