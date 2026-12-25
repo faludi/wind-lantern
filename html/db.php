@@ -54,7 +54,7 @@ function enforce_session_timeout(): void {
 
     $now = time();
     $lastActivity = $_SESSION['last_activity'] ?? $now;
-    if (!is_numeric($lastActivity) || $now - (int)$lastActivity >= 10800) {
+    if (!is_numeric($lastActivity) || $now - (int)$lastActivity >= 21600) {
         $_SESSION = [];
         session_destroy();
         return;
