@@ -30,7 +30,6 @@ CREATE TABLE lanterns (
     last_checkin TIMESTAMP NULL DEFAULT NULL,
     firmware_version VARCHAR(32) NULL DEFAULT NULL,
     update_firmware TINYINT(1) NOT NULL DEFAULT 0,
-    legacy_mac_checkin TINYINT(1) NOT NULL DEFAULT 0,
     key_download_allowed TINYINT(1) NOT NULL DEFAULT 1,
     key_revoked TINYINT(1) NOT NULL DEFAULT 0,
     key_hash CHAR(64) NULL DEFAULT NULL,

@@ -34,8 +34,7 @@ function lantern_checkin_auth(array $lantern, ?string $key): string {
         }
         return (int)$lantern['key_revoked'] === 1 ? 'revoked' : 'allowed';
     }
-    return (int)$lantern['legacy_mac_checkin'] === 1 && $lantern['key_hash'] === null
-        ? 'allowed' : 'denied';
+    return 'denied';
 }
 
 function lantern_lock(PDO $pdo, string $mac): ?array {
@@ -88,7 +87,7 @@ function lantern_confirm_key(PDO $pdo, string $mac, string $key, string $secret)
                 && hash_equals(lantern_pending_key($mac, $lantern['pending_key_nonce'], $secret), $key)) {
                 $statement = $pdo->prepare(
                     'UPDATE lanterns SET key_hash = :hash, pending_key_nonce = NULL, revoked_pending_nonce = NULL, key_download_allowed = 0, ' .
-                    'key_revoked = 0, legacy_mac_checkin = 0, keyless_attempt_at = NULL WHERE mac_address = :mac'
+                    'key_revoked = 0, keyless_attempt_at = NULL WHERE mac_address = :mac'
                 );
                 $statement->execute(['hash' => hash('sha256', $key), 'mac' => $mac]);
                 $confirmed = 'confirmed';

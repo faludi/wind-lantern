@@ -31,7 +31,7 @@ class LanternEndpointTests(unittest.TestCase):
             CREATE TABLE lanterns (
                 id INTEGER PRIMARY KEY, mac_address TEXT UNIQUE, is_active INTEGER DEFAULT 1,
                 user_id INTEGER DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                legacy_mac_checkin INTEGER DEFAULT 0, key_download_allowed INTEGER DEFAULT 1,
+                key_download_allowed INTEGER DEFAULT 1,
                 key_revoked INTEGER DEFAULT 0, key_hash TEXT, pending_key_nonce TEXT, revoked_pending_nonce TEXT,
                 keyless_attempt_at TEXT,
                 address TEXT DEFAULT 'Test', lantern_brightness INTEGER DEFAULT 100,
@@ -102,6 +102,7 @@ class LanternEndpointTests(unittest.TestCase):
         mac = "AABBCCDDEEFF"
         checkin = "/lantern_checkin.php?mac=" + mac
         self.assertEqual(self.request(checkin)[0], 403)
+        self.assertEqual(self.request(checkin, {"action": "report_settings", "revision": 1, "status": "applied"})[0], 403)
         status, response = self.request("/lantern_key.php", {"action": "request", "mac": mac})
         self.assertEqual(status, 200)
         key = response["key"]
@@ -118,6 +119,19 @@ class LanternEndpointTests(unittest.TestCase):
             (403, {"error": "key_revoked"}),
         )
         self.assertEqual(self.request(checkin)[0], 403)
+
+    def test_old_legacy_flag_no_longer_permits_keyless_checkins(self):
+        self.db.execute("ALTER TABLE lanterns ADD COLUMN legacy_mac_checkin INTEGER DEFAULT 1")
+        self.db.commit()
+        checkin = "/lantern_checkin.php?mac=AABBCCDDEEFF"
+        self.assertEqual(self.request(checkin)[0], 403)
+        self.assertEqual(self.request(checkin, {"action": "report_settings", "revision": 1, "status": "applied"})[0], 403)
+        status, response = self.request("/lantern_key.php", {"action": "request", "mac": "AABBCCDDEEFF"})
+        self.assertEqual(status, 200)
+        self.db.executescript((ROOT / "html/migrations/20261224_remove_legacy_mac_checkin.sql").read_text())
+        self.assertEqual(self.request(checkin)[0], 403)
+        self.assertEqual(self.request("/lantern_key.php", {"action": "confirm", "mac": "AABBCCDDEEFF"}, response["key"])[0], 200)
+        self.assertEqual(self.request(checkin, key=response["key"])[0], 200)
 
     def test_keyless_attempts_warn_until_authenticated_checkin(self):
         mac = "AABBCCDDEEFF"
@@ -179,6 +193,7 @@ class LanternEndpointTests(unittest.TestCase):
                 return response.read().decode()
 
         mac = "AABBCCDDEEFF"
+        self.assertIn("Awaiting key", admin_page())
         request = {"action": "request", "mac": mac}
         key = self.request("/lantern_key.php", request)[1]["key"]
         self.assertEqual(self.request("/lantern_key.php", {"action": "confirm", "mac": mac}, key)[0], 200)
