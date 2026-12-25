@@ -198,14 +198,18 @@ small { color: #645a50; }
 <p class="error">Possible key problem: a request with a missing or incorrect key was denied. Verify the lantern before resetting enrollment.</p>
 <?php endif; ?>
 </td>
-<?php $prediction = lantern_checkin_prediction($lantern, time()); ?>
-<?php if ($prediction['kind'] === 'expected' || $prediction['kind'] === 'possible'): ?>
-<td><?= $prediction['kind'] === 'possible' ? 'Possibly around ' : 'Expected ' ?><span data-checkin-timestamp="<?= $prediction['time'] ?>"><?= htmlspecialchars(date('M j, Y g:i A', $prediction['time'])) ?></span><?= $prediction['kind'] === 'possible' ? ' (if using the regular interval)' : '' ?></td>
+<?php $now = time(); $prediction = lantern_checkin_prediction($lantern, $now); ?>
+<td data-lantern-checkin="<?= (int)$lantern['id'] ?>">
+<?php if (fast_update_active($lantern, $now)): ?>
+Fast update mode ending <span data-checkin-timestamp="<?= (int)$lantern['fast_update_until'] ?>"><?= htmlspecialchars(date('M j, Y g:i A', (int)$lantern['fast_update_until'])) ?></span>
+<?php elseif ($prediction['kind'] === 'expected' || $prediction['kind'] === 'possible'): ?>
+<?= $prediction['kind'] === 'possible' ? 'Possibly around ' : 'Expected ' ?><span data-checkin-timestamp="<?= $prediction['time'] ?>"><?= htmlspecialchars(date('M j, Y g:i A', $prediction['time'])) ?></span><?= $prediction['kind'] === 'possible' ? ' (if using the regular interval)' : '' ?>
 <?php elseif ($prediction['kind'] === 'unknown'): ?>
-<td>Not yet checked in</td>
+Not yet checked in
 <?php else: ?>
-<td>Time uncertain</td>
+Time uncertain
 <?php endif; ?>
+</td>
 </tr>
 <?php endforeach; ?>
 </tbody>
@@ -235,12 +239,39 @@ small { color: #645a50; }
 <?php endif; ?>
 </main>
 <script>
+const formatCheckinTime = (seconds) => new Date(seconds * 1000).toLocaleString(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
+});
 document.querySelectorAll('[data-checkin-timestamp]').forEach((el) => {
     const unixSeconds = Number(el.dataset.checkinTimestamp);
     if (!Number.isFinite(unixSeconds)) return;
-    el.textContent = new Date(unixSeconds * 1000).toLocaleString(undefined, {
-        year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
-    });
+    el.textContent = formatCheckinTime(unixSeconds);
+});
+document.querySelectorAll('[data-lantern-checkin]').forEach((cell) => {
+    let refreshing = false;
+    const refreshCheckin = async () => {
+        if (document.hidden || refreshing) return;
+        refreshing = true;
+        try {
+            const response = await fetch(`lantern_status.php?lantern=${encodeURIComponent(cell.dataset.lanternCheckin)}`, {cache: 'no-store'});
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const status = await response.json();
+            if (status.fast_update_until > status.now) {
+                cell.textContent = `Fast update mode ending ${formatCheckinTime(status.fast_update_until)}`;
+            } else if (status.prediction.kind === 'expected' || status.prediction.kind === 'possible') {
+                const possible = status.prediction.kind === 'possible';
+                cell.textContent = `${possible ? 'Possibly around ' : 'Expected '}${formatCheckinTime(status.prediction.time)}${possible ? ' (if using the regular interval)' : ''}`;
+            } else {
+                cell.textContent = status.prediction.kind === 'unknown' ? 'Not yet checked in' : 'Time uncertain';
+            }
+        } catch (error) {
+            cell.textContent = 'Status unavailable';
+            console.error('Unable to refresh lantern check-in:', error);
+        } finally {
+            refreshing = false;
+        }
+    };
+    setInterval(refreshCheckin, 5000);
 });
 </script>
 </body>

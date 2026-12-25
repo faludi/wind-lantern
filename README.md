@@ -39,7 +39,7 @@ During normal operation, click the setup button to request one immediate setting
 
 The active expiry is saved locally as well as on the server, so fast polling resumes after a reboot even if the server is temporarily unreachable. If neither time synchronization nor a retained clock is available after a reboot, the lantern uses the last known remaining duration until it can synchronize; its local timeout may then run late. The server still expires the mode at the original time.
 
-The dashboard switch can also enable or disable fast mode. Remote activation expires two hours after it is switched on, even if the lantern has not yet checked in. The dashboard and admin page estimate the next check-in from the last recorded settings request and the interval selected by the server for that request, not from an actual device deadline or confirmation that the response arrived. After fast mode expires or is disabled, an overdue fast check-in may instead be followed by regular polling; the regular-interval time is shown as a possibility, not a guarantee. A disconnected lantern may not enter fast mode before it expires. Disable takes effect on the next check-in. Change `FAST_UPDATE_INTERVAL_MS` in `fast_update.py` and `FAST_UPDATE_DURATION_SECONDS` in `html/fast_update.php` to adjust the polling interval and duration.
+The dashboard switch can also enable or disable fast mode. Remote activation expires two hours after it is switched on, even if the lantern has not yet checked in. The admin page shows the expiration time while fast mode is active. Otherwise, check-in estimates use the last recorded settings request and the interval selected by the server for that request, not an actual device deadline or confirmation that the response arrived. After fast mode expires or is disabled, an overdue fast check-in may instead be followed by regular polling; the regular-interval time is shown as a possibility, not a guarantee. A disconnected lantern may not enter fast mode before it expires. Disable takes effect on the next check-in. Change `FAST_UPDATE_INTERVAL_MS` in `fast_update.py` and `FAST_UPDATE_DURATION_SECONDS` in `html/fast_update.php` to adjust the polling interval and duration.
 
 Select the unit next to either wind reading to display both wind speed and gusts in mph, kph, knots, or m/s. The preference is saved in the current browser and does not change lantern behavior.
 
@@ -66,7 +66,7 @@ The local timezone offset used for night mode is refreshed at startup and after 
 
 ## Development Checks
 
-The host test suite requires Python 3 and PHP CLI for cross-layer settings checks. The dashboard switch test also requires Node.js:
+The host test suite requires Python 3 and PHP CLI for cross-layer settings checks. The UI tests also require Node.js:
 
 ```sh
 python3 -m unittest discover -s testing -v
@@ -77,6 +77,7 @@ php testing/test_admin_actions.php
 php testing/test_lantern_keys.php
 php testing/test_wind_data.php
 node testing/test_fast_update_ui.js
+node testing/test_admin_checkin_ui.js
 node testing/test_slider_autosave.js
 node testing/test_wind_units.js
 ```
