@@ -17,6 +17,81 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(shutil.which("php"), "PHP CLI is required")
 class LanternEndpointTests(unittest.TestCase):
+    def test_migration_initializes_settings_timestamp_for_existing_rows(self):
+        migration_db = sqlite3.connect(":memory:")
+        migration_db.execute(
+            "CREATE TABLE lanterns (id INTEGER PRIMARY KEY, settings_update_interval INTEGER)"
+        )
+        migration_db.execute("INSERT INTO lanterns VALUES (1, 5)")
+        migration_db.create_function("UNIX_TIMESTAMP", 0, lambda: 1234567890)
+
+        migration = ROOT / "html/migrations/20261227_expire_short_settings_update_intervals.sql"
+        migration_db.executescript(migration.read_text())
+
+        self.assertEqual(
+            1234567890,
+            migration_db.execute(
+                "SELECT settings_last_changed_at FROM lanterns WHERE id = 1"
+            ).fetchone()[0],
+        )
+        migration_db.close()
+
+    def test_expired_interval_resets_on_checkin_but_recent_changes_do_not(self):
+        mac = "AABBCCDDEEFF"
+        status, pending = self.request("/lantern_key.php", {"action": "request", "mac": mac})
+        self.assertEqual(200, status)
+        key = pending["key"]
+        status, _ = self.request(
+            "/lantern_key.php", {"action": "confirm", "mac": mac}, key
+        )
+        self.assertEqual(200, status)
+
+        checkin = "/lantern_checkin.php?mac=" + mac
+        now = int(time.time())
+        old_timestamp = now - 15 * 24 * 60 * 60 - 1
+        self.db.execute(
+            "UPDATE lanterns SET settings_update_interval = 5, settings_last_changed_at = ?, settings_revision = 7 WHERE id = 1",
+            (old_timestamp,),
+        )
+        self.db.commit()
+
+        status, response = self.request(checkin, key=key)
+        self.assertEqual(200, status)
+        self.assertEqual(15, response["settings_update_interval"])
+        self.assertEqual(8, response["settings_revision"])
+        row = self.db.execute(
+            "SELECT settings_update_interval, settings_last_changed_at, settings_revision FROM lanterns WHERE id = 1"
+        ).fetchone()
+        self.assertEqual((15, 8), (row[0], row[2]))
+        self.assertGreater(row[1], old_timestamp)
+
+        recent_timestamp = int(time.time()) - 14 * 24 * 60 * 60
+        self.db.execute(
+            "UPDATE lanterns SET settings_update_interval = 5, settings_last_changed_at = ?, settings_revision = 8 WHERE id = 1",
+            (recent_timestamp,),
+        )
+        self.db.commit()
+        status, response = self.request(checkin, key=key)
+        self.assertEqual(200, status)
+        self.assertEqual(5, response["settings_update_interval"])
+        self.assertEqual(8, response["settings_revision"])
+        self.assertEqual(
+            recent_timestamp,
+            self.db.execute(
+                "SELECT settings_last_changed_at FROM lanterns WHERE id = 1"
+            ).fetchone()[0],
+        )
+
+        self.db.execute(
+            "UPDATE lanterns SET settings_update_interval = 30, settings_last_changed_at = ?, settings_revision = 9 WHERE id = 1",
+            (old_timestamp,),
+        )
+        self.db.commit()
+        status, response = self.request(checkin, key=key)
+        self.assertEqual(200, status)
+        self.assertEqual(30, response["settings_update_interval"])
+        self.assertEqual(9, response["settings_revision"])
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         root = Path(self.temp.name)
@@ -38,6 +113,7 @@ class LanternEndpointTests(unittest.TestCase):
                 night_brightness INTEGER DEFAULT 10, night_start INTEGER DEFAULT 22,
                 night_end INTEGER DEFAULT 8, color_temperature INTEGER DEFAULT 0,
                 flicker_intensity REAL DEFAULT 1, settings_update_interval INTEGER DEFAULT 15,
+                settings_last_changed_at INTEGER NOT NULL DEFAULT 0,
                 settings_endpoint TEXT DEFAULT 'https://example.test/lantern_checkin.php',
                 fast_update_until INTEGER DEFAULT 0, fast_update_request TEXT,
                 settings_revision INTEGER DEFAULT 1, reported_revision INTEGER DEFAULT 0,

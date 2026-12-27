@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/settings_schema.php';
+require_once __DIR__ . '/settings_actions.php';
 require_once __DIR__ . '/fast_update.php';
 require_once __DIR__ . '/lantern_keys.php';
 
@@ -89,6 +90,18 @@ try {
         $pdo->commit();
         echo json_encode($result);
         exit;
+    }
+
+    $now = time();
+    if (should_reset_settings_update_interval($lantern, $now)) {
+        $statement = $pdo->prepare(
+            'UPDATE lanterns SET settings_update_interval = 15, settings_last_changed_at = :changed_at,
+             settings_revision = settings_revision + 1 WHERE mac_address = :mac'
+        );
+        $statement->execute(['changed_at' => $now, 'mac' => $mac]);
+        $lantern['settings_update_interval'] = 15;
+        $lantern['settings_last_changed_at'] = $now;
+        $lantern['settings_revision'] = (int)$lantern['settings_revision'] + 1;
     }
 
     $version = substr(trim((string)($_GET['version'] ?? '')), 0, 32);

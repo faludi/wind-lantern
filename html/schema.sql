@@ -14,6 +14,7 @@ CREATE TABLE lanterns (
     address VARCHAR(1024) NOT NULL,
     settings_endpoint VARCHAR(1024) NOT NULL DEFAULT 'https://windlantern.wabitronics.com/lantern_checkin.php',
     settings_update_interval SMALLINT UNSIGNED NOT NULL DEFAULT 15 CHECK (settings_update_interval BETWEEN 1 AND 10080),
+    settings_last_changed_at BIGINT UNSIGNED NOT NULL DEFAULT 0,
     lantern_brightness TINYINT UNSIGNED NOT NULL DEFAULT 100 CHECK (lantern_brightness BETWEEN 0 AND 100),
     night_brightness TINYINT UNSIGNED NOT NULL DEFAULT 10 CHECK (night_brightness BETWEEN 0 AND 100),
     night_start TINYINT UNSIGNED NOT NULL DEFAULT 22 CHECK (night_start BETWEEN 0 AND 23),

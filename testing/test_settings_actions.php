@@ -4,11 +4,26 @@ declare(strict_types=1);
 require_once __DIR__ . '/../html/settings_schema.php';
 require_once __DIR__ . '/../html/settings_actions.php';
 
+function test_settings_update_interval_expiry_boundary(): void {
+    $settings = ['settings_update_interval' => 5, 'settings_last_changed_at' => 1700000000];
+    $threshold = 15 * 24 * 60 * 60;
+
+    assert_same(false, should_reset_settings_update_interval($settings, 1700000000 + $threshold), 'Exactly 15 days is not expired');
+    assert_same(true, should_reset_settings_update_interval($settings, 1700000000 + $threshold + 1), 'More than 15 days is expired');
+
+    $settings['settings_update_interval'] = 15;
+    assert_same(false, should_reset_settings_update_interval($settings, 1700000000 + $threshold + 1), 'Intervals at 15 minutes do not expire');
+    $settings['settings_update_interval'] = 30;
+    assert_same(false, should_reset_settings_update_interval($settings, 1700000000 + $threshold + 1), 'Longer intervals do not expire');
+}
+
 function assert_same($expected, $actual, string $message): void {
     if ($expected !== $actual) {
         throw new RuntimeException($message . "\nExpected: " . var_export($expected, true) . "\nActual: " . var_export($actual, true));
     }
 }
+
+test_settings_update_interval_expiry_boundary();
 
 $fields = lantern_settings_schema();
 $lantern = [
@@ -70,9 +85,10 @@ $pdo->exec('CREATE TABLE lanterns (
     night_end INTEGER,
     color_temperature INTEGER,
     flicker_intensity REAL,
+    settings_last_changed_at INTEGER NOT NULL DEFAULT 0,
     settings_revision INTEGER NOT NULL DEFAULT 1
 )');
-$pdo->exec("INSERT INTO lanterns VALUES (1, 1, 'AABBCCDDEEFF', 'Old Place', 'https://example.test/checkin.php', 15, 75, 25, 21, 7, -3, 1.5, 1)");
+$pdo->exec("INSERT INTO lanterns VALUES (1, 1, 'AABBCCDDEEFF', 'Old Place', 'https://example.test/checkin.php', 15, 75, 25, 21, 7, -3, 1.5, 0, 1)");
 $storedLantern = $pdo->query('SELECT * FROM lanterns WHERE id = 1')->fetch(PDO::FETCH_ASSOC);
 $persisted = persist_lantern_settings($pdo, $storedLantern, $admin['address'], $admin['setting_values'], $fields);
 assert_same($admin['address'], $persisted['lantern']['address'], 'Persisted address');
@@ -83,6 +99,23 @@ $unchanged = persist_lantern_settings($pdo, $persisted['lantern'], $admin['addre
 assert_same([], $unchanged['changes'], 'Unchanged-field summary');
 assert_same(2, $unchanged['lantern']['settings_revision'], 'Unchanged settings retain revision');
 
+$pdo->exec('UPDATE lanterns SET settings_update_interval = 5, settings_last_changed_at = 100 WHERE id = 1');
+$lowSettings = $pdo->query('SELECT * FROM lanterns WHERE id = 1')->fetch(PDO::FETCH_ASSOC);
+$lowValues = $admin['setting_values'];
+$lowValues['settings_update_interval'] = 5;
+$lowValues['lantern_brightness'] = 76;
+persist_lantern_settings($pdo, $lowSettings, $lowSettings['address'], $lowValues, $fields);
+$lowSaved = $pdo->query('SELECT lantern_brightness, settings_revision FROM lanterns WHERE id = 1')->fetch(PDO::FETCH_ASSOC);
+assert_same(76, (int)$lowSaved['lantern_brightness'], 'Full save applies the changed setting');
+assert_same(3, (int)$lowSaved['settings_revision'], 'Full save recognizes the changed setting');
+$changedAt = (int)$pdo->query('SELECT settings_last_changed_at FROM lanterns WHERE id = 1')->fetchColumn();
+assert_same(true, $changedAt > 100, 'A full save changing another setting refreshes the settings timestamp (' . $changedAt . ')');
+assert_same(5, (int)$pdo->query('SELECT settings_update_interval FROM lanterns WHERE id = 1')->fetchColumn(), 'Changing another setting preserves the low interval');
+$pdo->exec('UPDATE lanterns SET settings_last_changed_at = 200 WHERE id = 1');
+$unchangedLowSettings = $pdo->query('SELECT * FROM lanterns WHERE id = 1')->fetch(PDO::FETCH_ASSOC);
+persist_lantern_settings($pdo, $unchangedLowSettings, $unchangedLowSettings['address'], $lowValues, $fields);
+assert_same(200, (int)$pdo->query('SELECT settings_last_changed_at FROM lanterns WHERE id = 1')->fetchColumn(), 'An unchanged full save preserves the settings timestamp');
+
 $autosaveFields = ['lantern_brightness', 'night_brightness', 'settings_update_interval', 'color_temperature', 'flicker_intensity', 'night_start', 'night_end'];
 $partial = validate_autosave_submission([
     'lantern_brightness' => '42',
@@ -91,6 +124,7 @@ $partial = validate_autosave_submission([
     'night_end' => '9',
 ], $fields, $autosaveFields);
 assert_same([], $partial['errors'], 'Valid partial settings');
+$pdo->exec('UPDATE lanterns SET settings_last_changed_at = 300 WHERE id = 1');
 persist_autosaved_settings($pdo, 1, $partial['values'], $autosaveFields);
 $afterSlider = $pdo->query('SELECT * FROM lanterns WHERE id = 1')->fetch(PDO::FETCH_ASSOC);
 assert_same(42, (int)$afterSlider['lantern_brightness'], 'Brightness value saved');
@@ -99,9 +133,13 @@ assert_same(20, (int)$afterSlider['night_start'], 'Night start saved');
 assert_same(9, (int)$afterSlider['night_end'], 'Night end saved');
 assert_same($admin['address'], $afterSlider['address'], 'Partial save preserves address');
 assert_same('https://example.test/new.php', $afterSlider['settings_endpoint'], 'Partial save preserves endpoint');
-assert_same(3, (int)$afterSlider['settings_revision'], 'Partial save increments revision');
+$afterSliderRevision = (int)$afterSlider['settings_revision'];
+assert_same(4, $afterSliderRevision, 'Partial save increments revision');
+assert_same(true, (int)$afterSlider['settings_last_changed_at'] > 300, 'An autosave changing a setting refreshes the settings timestamp');
+$pdo->exec('UPDATE lanterns SET settings_last_changed_at = 400 WHERE id = 1');
 persist_autosaved_settings($pdo, 1, $partial['values'], $autosaveFields);
-assert_same(3, (int)$pdo->query('SELECT settings_revision FROM lanterns WHERE id = 1')->fetchColumn(), 'Unchanged partial save retains revision');
+assert_same($afterSliderRevision, (int)$pdo->query('SELECT settings_revision FROM lanterns WHERE id = 1')->fetchColumn(), 'Unchanged partial save retains revision');
+assert_same(400, (int)$pdo->query('SELECT settings_last_changed_at FROM lanterns WHERE id = 1')->fetchColumn(), 'An unchanged autosave preserves the settings timestamp');
 assert_same([], validate_autosave_submission(['settings_update_interval' => '5'], $fields, $autosaveFields)['errors'], 'Minimum UI interval accepted');
 assert_same([], validate_autosave_submission(['settings_update_interval' => '180'], $fields, $autosaveFields)['errors'], 'Maximum UI interval accepted');
 assert_same(true, (bool)validate_autosave_submission(['settings_update_interval' => '181'], $fields, $autosaveFields)['errors'], 'Invalid UI interval rejected');

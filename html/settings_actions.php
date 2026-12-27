@@ -4,6 +4,11 @@ declare(strict_types=1);
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/settings_log.php';
 
+function should_reset_settings_update_interval(array $settings, int $now): bool {
+    return (int)$settings['settings_update_interval'] < 15
+        && $now - (int)$settings['settings_last_changed_at'] > 15 * 24 * 60 * 60;
+}
+
 function settings_changes(array $lantern, array $values, array $fields): array {
     $changes = [];
     foreach ($values as $key => $value) {
@@ -75,6 +80,7 @@ function persist_autosaved_settings(PDO $pdo, int $lanternId, array $values, arr
     if (!$values) throw new InvalidArgumentException('No settings were submitted.');
     $assignments = [];
     $comparisons = [];
+    $timestampComparisons = [];
     $parameters = ['id' => $lanternId];
     foreach ($values as $key => $value) {
         if (!in_array($key, $autosaveFields, true) || !is_numeric($value)) {
@@ -82,12 +88,17 @@ function persist_autosaved_settings(PDO $pdo, int $lanternId, array $values, arr
         }
         $assignments[] = "$key = :value_$key";
         $comparisons[] = "$key <> :compare_$key";
+        $timestampComparisons[] = "$key <> :timestamp_compare_$key";
         $parameters["value_$key"] = $value;
         $parameters["compare_$key"] = $value;
+        $parameters["timestamp_compare_$key"] = $value;
     }
     $sql = 'UPDATE lanterns SET settings_revision = settings_revision + CASE WHEN ('
         . implode(' OR ', $comparisons) . ') THEN 1 ELSE 0 END, '
+        . 'settings_last_changed_at = CASE WHEN (' . implode(' OR ', $timestampComparisons)
+        . ') THEN :settings_last_changed_at ELSE settings_last_changed_at END, '
         . implode(', ', $assignments) . ' WHERE id = :id';
+    $parameters['settings_last_changed_at'] = time();
     $statement = $pdo->prepare($sql);
     $statement->execute($parameters);
 }
@@ -151,6 +162,7 @@ function persist_lantern_settings(PDO $pdo, array $lantern, string $address, arr
          settings_update_interval = :settings_update_interval, lantern_brightness = :lantern_brightness,
          night_brightness = :night_brightness, night_start = :night_start, night_end = :night_end,
          color_temperature = :color_temperature, flicker_intensity = :flicker_intensity,
+         settings_last_changed_at = CASE WHEN :settings_changed THEN :settings_last_changed_at ELSE settings_last_changed_at END,
          settings_revision = settings_revision + :changed
          WHERE id = :id'
     );
@@ -164,6 +176,8 @@ function persist_lantern_settings(PDO $pdo, array $lantern, string $address, arr
         'night_end' => $settingValues['night_end'],
         'color_temperature' => $settingValues['color_temperature'],
         'flicker_intensity' => $settingValues['flicker_intensity'],
+        'settings_last_changed_at' => time(),
+        'settings_changed' => $changes ? 1 : 0,
         'changed' => $changes ? 1 : 0,
         'id' => $lantern['id'],
     ]);
