@@ -38,29 +38,53 @@ namespace {
         'username' => 'test-user',
         'password' => 'test-password',
     ];
-    $path = '/private/settings-2026-12-19.jsonl';
-    send_settings_log_email($mail, $config, $path, '2026-12-19');
-
-    if (!$mail->smtp || !$mail->SMTPAuth || !$mail->sent
-        || $mail->Host !== $config['host'] || $mail->Port !== $config['port']
-        || $mail->SMTPSecure !== $config['encryption']
-        || $mail->Username !== $config['username'] || $mail->Password !== $config['password']
-        || $mail->from !== ['windlantern@faludi.com', 'Wind Lantern']
-        || $mail->recipients !== ['rob@faludi.com']
-        || $mail->CharSet !== 'UTF-8' || $mail->Subject !== 'Wind Lantern settings log - 2026-12-19'
-        || $mail->Body !== 'Attached is the settings change log for 2026-12-19 (Eastern Time).'
-        || $mail->attachments !== [[$path, basename($path)]]) {
-        throw new \RuntimeException('Settings log email was not configured correctly.');
-    }
-
-    $mail->sendResult = false;
+    $dir = sys_get_temp_dir() . '/wind-lantern-mail-' . bin2hex(random_bytes(8));
+    mkdir($dir, 0700);
+    $path = "$dir/settings-2026-12-19.jsonl";
+    file_put_contents($path, '{"setting":"Brightness","new_value":75}' . "\n");
     try {
         send_settings_log_email($mail, $config, $path, '2026-12-19');
-        throw new \RuntimeException('A mail delivery failure must be reported.');
-    } catch (\RuntimeException $error) {
-        if ($error->getMessage() !== 'PHPMailer did not send the settings log.') {
-            throw $error;
+
+        if (!$mail->smtp || !$mail->SMTPAuth || !$mail->sent
+            || $mail->Host !== $config['host'] || $mail->Port !== $config['port']
+            || $mail->SMTPSecure !== $config['encryption']
+            || $mail->Username !== $config['username'] || $mail->Password !== $config['password']
+            || $mail->from !== ['windlantern@faludi.com', 'Wind Lantern']
+            || $mail->recipients !== ['rob@faludi.com']
+            || $mail->CharSet !== 'UTF-8' || $mail->Subject !== 'Wind Lantern settings log - 2026-12-19'
+            || $mail->Body !== file_get_contents($path)
+            || $mail->attachments !== []) {
+            throw new \RuntimeException('Small settings log was not included in the email body.');
         }
+
+        file_put_contents($path, str_repeat('x', 1000000));
+        $boundaryMail = new \PHPMailer\PHPMailer\PHPMailer();
+        send_settings_log_email($boundaryMail, $config, $path, '2026-12-19');
+        if (strlen($boundaryMail->Body) !== 1000000 || $boundaryMail->attachments !== []) {
+            throw new \RuntimeException('A 1 MB settings log must be included in the email body.');
+        }
+
+        file_put_contents($path, str_repeat('x', 1000001));
+        $largeMail = new \PHPMailer\PHPMailer\PHPMailer();
+        send_settings_log_email($largeMail, $config, $path, '2026-12-19');
+        if ($largeMail->Body !== 'Attached is the settings change log for 2026-12-19 (Eastern Time).'
+            || $largeMail->attachments !== [[$path, basename($path)]]) {
+            throw new \RuntimeException('Large settings log must remain an email attachment.');
+        }
+
+        file_put_contents($path, 'log content');
+        $mail->sendResult = false;
+        try {
+            send_settings_log_email($mail, $config, $path, '2026-12-19');
+            throw new \RuntimeException('A mail delivery failure must be reported.');
+        } catch (\RuntimeException $error) {
+            if ($error->getMessage() !== 'PHPMailer did not send the settings log.') {
+                throw $error;
+            }
+        }
+    } finally {
+        unlink($path);
+        rmdir($dir);
     }
 
     $dir = sys_get_temp_dir() . '/wind-lantern-digest-' . bin2hex(random_bytes(8));

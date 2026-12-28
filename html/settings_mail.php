@@ -15,8 +15,16 @@ function send_settings_log_email(PHPMailer $mail, array $config, string $path, s
     $mail->addAddress('rob@faludi.com');
     $mail->CharSet = 'UTF-8';
     $mail->Subject = "Wind Lantern settings log - $date";
-    $mail->Body = "Attached is the settings change log for $date (Eastern Time).";
-    $mail->addAttachment($path, basename($path));
+    $size = filesize($path);
+    if ($size === false) throw new RuntimeException('Unable to determine the settings log size.');
+    if ($size > 1000000) {
+        $mail->Body = "Attached is the settings change log for $date (Eastern Time).";
+        $mail->addAttachment($path, basename($path));
+    } else {
+        $body = file_get_contents($path);
+        if ($body === false) throw new RuntimeException('Unable to read the settings log.');
+        $mail->Body = $body;
+    }
     if (!$mail->send()) throw new RuntimeException('PHPMailer did not send the settings log.');
 }
 
